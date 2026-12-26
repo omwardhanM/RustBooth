@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.omwardhanm.rustbooth</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>RustBooth</name>
+  <summary>Lightweight real-time PipeWire virtual webcam with background effects</summary>
+  <description>
+    <p>
+      RustBooth is a fast, lightweight, pure-Rust virtual webcam for Linux.
+      It creates a PipeWire virtual camera (with optional v4l2loopback fallback)
+      that works with Chrome, Chromium, Firefox, WhatsApp Web, and video call apps.
+    </p>
+    <p>
+      Features include local CPU background blur, solid color and custom image
+      background replacement, framing controls (mirror/flip), demand-driven webcam
+      capture, and optional system tray integration. No video frames leave your device.
+    </p>
+  </description>
+  <launchable type="desktop-id">rustbooth.desktop</launchable>
+  <developer id="io.github.omwardhanm">
+    <name>Omwardhan Mishra</name>
+  </developer>
+  <url type="homepage">https://github.com/omwardhanM/RustBooth</url>
+  <url type="bugtracker">https://github.com/omwardhanM/RustBooth/issues</url>
+  <provides>
+    <binary>rustbooth</binary>
+  </provides>
+  <categories>
+    <category>Video</category>
+    <category>AudioVideo</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-12-27">
+      <description>
+        <p>Initial release with PipeWire virtual camera, RVM segmentation, Dual Kawase blur, background replacement, and system tray.</p>
+      </description>
+    </release>
+  </releases>
+</component>

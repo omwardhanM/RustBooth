@@ -1,0 +1,24 @@
+FROM docker.io/library/debian:bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    clang \
+    curl \
+    file \
+    libclang-dev \
+    libpipewire-0.3-dev \
+    libspa-0.2-dev \
+    libvulkan-dev \
+    libwayland-dev \
+    libxkbcommon-dev \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV CARGO_HOME=/workspace/.tooling/cargo
+ENV RUSTUP_HOME=/workspace/.tooling/rustup
+ENV PATH="/workspace/.tooling/cargo/bin:${PATH}"
+
+WORKDIR /workspace

@@ -1,0 +1,10 @@
+[package]
+name = "rb-segment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rb-core.workspace = true
+tracing.workspace = true
+tract-onnx.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "rb-capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rb-core.workspace = true
+libc.workspace = true
+tracing.workspace = true
+zune-core.workspace = true
+zune-jpeg.workspace = true

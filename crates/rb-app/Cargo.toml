@@ -1,0 +1,31 @@
+[package]
+name = "rb-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rustbooth"
+path = "src/main.rs"
+
+[dependencies]
+rb-core.workspace = true
+rb-capture.workspace = true
+rb-fx.workspace = true
+rb-segment.workspace = true
+rb-output.workspace = true
+anyhow.workspace = true
+eframe.workspace = true
+egui.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zune-core.workspace = true
+zune-jpeg.workspace = true
+png.workspace = true
+image-webp.workspace = true
+rfd.workspace = true
+percent-encoding.workspace = true
+ksni.workspace = true
+raw-window-handle.workspace = true
+x11rb.workspace = true
+winit.workspace = true

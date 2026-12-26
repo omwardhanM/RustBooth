@@ -1,0 +1,10 @@
+/target
+/.tooling
+/dist
+/*.AppImage
+/packaging/appimage/AppDir
+/crates/rb-segment/models/*.onnx
+/crates/rb-segment/models/*.tmp
+*.tmp
+*.swp
+.DS_Store

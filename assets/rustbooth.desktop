@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=RustBooth
+GenericName=Virtual Webcam
+Comment=Lightweight PipeWire Virtual Webcam with background effects
+Exec=rustbooth
+Icon=rustbooth
+Terminal=false
+Categories=Video;AudioVideo;
+Keywords=webcam;camera;virtual;pipewire;blur;background;video;call;
+StartupNotify=true
+StartupWMClass=rustbooth

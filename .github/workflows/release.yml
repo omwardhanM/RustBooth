@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-appimage:
+    name: Build AppImage (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            podman \
+            desktop-file-utils \
+            appstream \
+            file \
+            binutils \
+            xvfb \
+            x11-utils \
+            mesa-vulkan-drivers \
+            curl
+
+      - name: Cache embedded RVM FP16 model
+        uses: actions/cache@v4
+        with:
+          path: crates/rb-segment/models/rvm_mobilenetv3_fp16.onnx
+          key: rvm-fp16-6a0d5ce6cc177026
+
+      - name: Build, audit & validate Bookworm AppImage (glibc <= 2.36)
+        env:
+          ARCH: ${{ matrix.arch }}
+          MAX_GLIBC: "2.36"
+          REQUIRE_APPSTREAM: "1"
+          REQUIRE_XVFB: "1"
+        run: ./packaging/appimage/build-appimage.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: |
+            dist/RustBooth-${{ matrix.arch }}.AppImage
+            dist/RustBooth-${{ matrix.arch }}.AppImage.sha256
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build-appimage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -lh release-assets
+          gh release create "$TAG" release-assets/* --generate-notes --verify-tag

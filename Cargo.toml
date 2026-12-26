@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rb-core",
+    "crates/rb-capture",
+    "crates/rb-fx",
+    "crates/rb-segment",
+    "crates/rb-output",
+    "crates/rb-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+libc = "0.2"
+zune-core = "0.5"
+zune-jpeg = "0.5"
+png = "0.18"
+image-webp = "0.2"
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
+percent-encoding = "2.3"
+ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
+raw-window-handle = "0.6"
+x11rb = { version = "0.13", default-features = false }
+winit = { version = "0.30", default-features = false, features = ["x11"] }
+tract-onnx = { version = "0.23", default-features = false }
+pipewire = { version = "0.10", features = ["v0_3_45"] }
+libspa = "0.10"
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "wayland", "x11", "clipboard", "default_fonts"] }
+egui = "0.38"
+
+rb-core = { path = "crates/rb-core" }
+rb-capture = { path = "crates/rb-capture" }
+rb-fx = { path = "crates/rb-fx" }
+rb-segment = { path = "crates/rb-segment" }
+rb-output = { path = "crates/rb-output" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

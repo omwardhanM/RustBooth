@@ -1,0 +1,158 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Test & AppImage (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            arch: x86_64
+            max_glibc: "2.35"
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+            max_glibc: "2.39"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install Linux build and validation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            ca-certificates \
+            clang \
+            curl \
+            desktop-file-utils \
+            appstream \
+            file \
+            binutils \
+            libclang-dev \
+            libpipewire-0.3-dev \
+            libspa-0.2-dev \
+            libvulkan-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            mesa-vulkan-drivers \
+            pkg-config \
+            xvfb \
+            x11-utils
+
+      - name: Format check
+        if: matrix.arch == 'x86_64'
+        run: cargo fmt --all --check
+
+      - name: Cache embedded RVM FP16 model
+        uses: actions/cache@v4
+        with:
+          path: crates/rb-segment/models/rvm_mobilenetv3_fp16.onnx
+          key: rvm-fp16-6a0d5ce6cc177026
+
+      - name: Download & verify pinned RVM model
+        run: ./scripts/download-models.sh
+
+      - name: Clippy (strict)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Compile tests & release binary
+        run: |
+          cargo test --workspace --locked --no-run
+          cargo build --release --workspace --locked
+          echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+
+      - name: Run full workspace test suite
+        run: cargo test --workspace --locked
+
+      - name: Assemble AppDir & package AppImage
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          VERSION="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
+          APPDIR="$RUNNER_TEMP/AppDir"
+          OUT_IMG="$RUNNER_TEMP/RustBooth-${ARCH}.AppImage"
+          rm -rf "$APPDIR"
+          mkdir -p \
+            "$APPDIR/usr/bin" \
+            "$APPDIR/usr/share/applications" \
+            "$APPDIR/usr/share/metainfo" \
+            "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
+            "$APPDIR/usr/share/icons/hicolor/512x512/apps" \
+            "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
+            "$APPDIR/usr/share/icons/hicolor/128x128/apps" \
+            "$APPDIR/usr/share/icons/hicolor/64x64/apps"
+
+          cp target/release/rustbooth "$APPDIR/usr/bin/rustbooth"
+          chmod 755 "$APPDIR/usr/bin/rustbooth"
+
+          sed '/^X-AppImage-Version=/d' assets/rustbooth.desktop > "$APPDIR/rustbooth.desktop"
+          printf 'X-AppImage-Version=%s\n' "$VERSION" >> "$APPDIR/rustbooth.desktop"
+          cp "$APPDIR/rustbooth.desktop" "$APPDIR/usr/share/applications/rustbooth.desktop"
+          cp assets/rustbooth.appdata.xml "$APPDIR/usr/share/metainfo/io.github.omwardhanm.rustbooth.appdata.xml"
+
+          cp assets/icons/rustbooth.svg "$APPDIR/rustbooth.svg"
+          cp assets/icons/rustbooth.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/rustbooth.svg"
+          cp assets/icons/rustbooth.png "$APPDIR/rustbooth.png"
+          cp assets/icons/rustbooth.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/rustbooth.png"
+          cp assets/icons/rustbooth-256.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/rustbooth.png"
+          cp assets/icons/rustbooth-128.png "$APPDIR/usr/share/icons/hicolor/128x128/apps/rustbooth.png"
+          cp assets/icons/rustbooth-64.png "$APPDIR/usr/share/icons/hicolor/64x64/apps/rustbooth.png"
+          ln -sf "rustbooth.png" "$APPDIR/.DirIcon"
+
+          cat > "$APPDIR/AppRun" <<'EOF'
+          #!/usr/bin/env sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "${HERE}/usr/bin/rustbooth" "$@"
+          EOF
+          chmod 755 "$APPDIR/AppRun"
+
+          APPIMAGETOOL="$RUNNER_TEMP/appimagetool-${ARCH}.AppImage"
+          curl -fsSL -o "$APPIMAGETOOL" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
+          chmod 755 "$APPIMAGETOOL"
+          ARCH="$ARCH" "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$OUT_IMG"
+          chmod 755 "$OUT_IMG"
+          (cd "$RUNNER_TEMP" && sha256sum "RustBooth-${ARCH}.AppImage" > "RustBooth-${ARCH}.AppImage.sha256")
+
+      - name: Strict AppImage & Xvfb dock-icon validation
+        env:
+          MAX_GLIBC: ${{ matrix.max_glibc }}
+          REQUIRE_APPSTREAM: "1"
+          REQUIRE_XVFB: "1"
+        run: ./scripts/test-appimage.sh "$RUNNER_TEMP/RustBooth-${{ matrix.arch }}.AppImage" "$RUNNER_TEMP/AppDir" "${{ matrix.arch }}"
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustbooth-${{ matrix.arch }}-appimage
+          path: |
+            ${{ runner.temp }}/RustBooth-${{ matrix.arch }}.AppImage
+            ${{ runner.temp }}/RustBooth-${{ matrix.arch }}.AppImage.sha256
+          retention-days: 7

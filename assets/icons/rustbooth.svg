@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- Rounded-corner square body (straight edges, clean rounded corners) -->
+  <rect x="26" y="26" width="460" height="460" rx="86" fill="#F7F5F2" stroke="#C2B7A5" stroke-width="10"/>
+
+  <!-- Bold minimalist camera lens -->
+  <circle cx="256" cy="256" r="144" fill="#14171D"/>
+  <circle cx="256" cy="256" r="88" fill="#F7F5F2"/>
+  <circle cx="256" cy="256" r="56" fill="#FF5E1F"/>
+
+  <!-- Indicator LED dot -->
+  <circle cx="394" cy="118" r="28" fill="#FF5E1F"/>
+</svg>
