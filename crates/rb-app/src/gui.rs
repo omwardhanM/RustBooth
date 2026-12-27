@@ -14,10 +14,10 @@ use crate::tray::{TrayCommand, TrayController, TrayState};
 use crate::ui::theme::{self, bold_font, mono_font, sans_font, Palette, UiPrefs};
 use crate::ui::titlebar::{self, WINDOW_CORNER_RADIUS};
 use crate::ui::widgets::{
-    self, card_heading, chiseled_button, color_swatch_card, dashed_dropzone, error_banner,
-    helper_text, inset_panel, paint_dashed_rect, paint_dot_grid, preset_thumb_tile, segmented_tabs,
-    static_tag, status_badge, surface_card, tactile_slider_pct, toggle_switch, BadgeTone,
-    ButtonSize, ButtonVariant,
+    self, card_heading, chiseled_button, color_swatch_card, dashed_dropzone, disclosure_row,
+    error_banner, helper_text, inset_panel, paint_dashed_rect, paint_dot_grid, preset_thumb_tile,
+    segmented_tabs, static_tag, status_badge, surface_card, tactile_slider_pct, toggle_switch,
+    BadgeTone, ButtonSize, ButtonVariant,
 };
 use crate::ui::Tab;
 
@@ -977,12 +977,16 @@ impl RustBoothApp {
                 "Idle".into()
             };
 
+            let show_loopback =
+                should_show_loopback_row(self.engine.loopback_available(), &status.v4l2loopback);
             inset_panel(ui, p, Margin::symmetric(12, 10), |ui| {
                 kv_badge_row(ui, p, "PipeWire Output", pw_label, pw_tone, true);
                 ui.add_space(6.0);
                 kv_badge_row(ui, p, "Smart Cutout", cutout_label, cutout_tone, false);
-                ui.add_space(6.0);
-                kv_badge_row(ui, p, "V4L2 Compatibility", lb_label, lb_tone, false);
+                if show_loopback {
+                    ui.add_space(6.0);
+                    kv_badge_row(ui, p, "V4L2 Compatibility", lb_label, lb_tone, false);
+                }
                 ui.add_space(6.0);
                 kv_tag_row(ui, p, "Video Status", &res_label);
             });
@@ -1314,28 +1318,18 @@ impl RustBoothApp {
 
             // Subtle, collapsed-by-default third-party attribution disclosure (GPL-3.0 RVM notice).
             ui.add_space(10.0);
-            let arrow = if self.show_notices { "▾" } else { "▸" };
-            let toggle = ui.add(
-                egui::Label::new(
-                    egui::RichText::new(format!("{arrow} Third-party notices"))
-                        .font(sans_font(11.5))
-                        .color(p.text_muted),
-                )
-                .sense(egui::Sense::click()),
-            );
-            if toggle
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
+            if disclosure_row(ui, p, self.show_notices, "Third-party notices").clicked() {
                 self.show_notices = !self.show_notices;
             }
             if self.show_notices {
-                ui.add_space(4.0);
-                helper_text(
-                    ui,
-                    p,
-                    "Includes RobustVideoMatting (RVM) MobileNetV3 FP16 (GPL-3.0), run locally on CPU via tract-onnx. Built with eframe/egui, wgpu, pipewire-rs, zune-jpeg, png, image-webp, and rfd.",
-                );
+                ui.add_space(6.0);
+                inset_panel(ui, p, Margin::symmetric(12, 10), |ui| {
+                    helper_text(
+                        ui,
+                        p,
+                        "Includes RobustVideoMatting (RVM) MobileNetV3 FP16 (GPL-3.0), run locally on CPU via tract-onnx. Built with eframe/egui, wgpu, pipewire-rs, zune-jpeg, png, image-webp, and rfd.",
+                    );
+                });
             }
         });
     }
@@ -1873,6 +1867,10 @@ fn friendly_pipewire_status(running: bool, state: &SinkState) -> (&'static str, 
     }
 }
 
+fn should_show_loopback_row(loopback_available: bool, state: &SinkState) -> bool {
+    loopback_available || !matches!(state, SinkState::NotDetected)
+}
+
 fn friendly_loopback_status(state: &SinkState) -> (&'static str, BadgeTone) {
     match state {
         SinkState::NotDetected => ("Not installed", BadgeTone::Neutral),
@@ -1929,6 +1927,9 @@ mod tests {
             friendly_loopback_status(&SinkState::NotDetected),
             ("Not installed", BadgeTone::Neutral)
         );
+        assert!(!should_show_loopback_row(false, &SinkState::NotDetected));
+        assert!(should_show_loopback_row(true, &SinkState::NotDetected));
+        assert!(should_show_loopback_row(false, &SinkState::Stopped));
         assert_eq!(
             friendly_loopback_status(&SinkState::Streaming {
                 detail: "YUY2".into()

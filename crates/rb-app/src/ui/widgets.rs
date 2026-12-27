@@ -249,6 +249,63 @@ pub fn card_heading(ui: &mut egui::Ui, p: &Palette, text: &str) {
     );
 }
 
+/// Collapsible disclosure header with a crisp vector-painted triangle chevron
+/// (avoids font-dependent Unicode arrow glyphs that render as missing-glyph boxes).
+pub fn disclosure_row(ui: &mut egui::Ui, p: &Palette, expanded: bool, label: &str) -> Response {
+    let font_id = sans_font(12.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font_id.clone(), p.text_muted);
+    let chevron_slot_w = 12.0;
+    let gap = 5.0;
+    let desired = Vec2::new(
+        chevron_slot_w + gap + galley.size().x,
+        galley.size().y.max(20.0),
+    );
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let color = if resp.hovered() || resp.is_pointer_button_down_on() {
+            p.text_primary
+        } else {
+            p.text_muted
+        };
+        let cx = rect.left() + chevron_slot_w * 0.5;
+        let cy = rect.center().y;
+        let tri = if expanded {
+            vec![
+                Pos2::new(cx - 3.8, cy - 2.0),
+                Pos2::new(cx + 3.8, cy - 2.0),
+                Pos2::new(cx, cy + 2.8),
+            ]
+        } else {
+            vec![
+                Pos2::new(cx - 2.2, cy - 3.8),
+                Pos2::new(cx + 2.8, cy),
+                Pos2::new(cx - 2.2, cy + 3.8),
+            ]
+        };
+        let painter = ui.painter();
+        painter.add(Shape::convex_polygon(tri, color, Stroke::NONE));
+        painter.text(
+            Pos2::new(rect.left() + chevron_slot_w + gap, cy),
+            Align2::LEFT_CENTER,
+            label,
+            font_id,
+            color,
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn blend_rgb(base: Color32, tint: Color32, t: f32) -> Color32 {
+    let mix = |a: u8, b: u8| ((a as f32 * (1.0 - t)) + (b as f32 * t)).round() as u8;
+    Color32::from_rgb(
+        mix(base.r(), tint.r()),
+        mix(base.g(), tint.g()),
+        mix(base.b(), tint.b()),
+    )
+}
+
 /// Muted helper description (`12px` Sans), always wrapped to the parent card width.
 pub fn helper_text(ui: &mut egui::Ui, p: &Palette, text: &str) {
     ui.add(
@@ -335,13 +392,25 @@ pub fn chiseled_button(
                         Some(p.border_bottom_rim),
                     )
                 }
-                ButtonVariant::Success => (
-                    p.accent_success_glow,
-                    p.accent_success_border,
-                    p.accent_success,
-                    None,
-                    None,
-                ),
+                ButtonVariant::Success => {
+                    let t = if pressed {
+                        0.28
+                    } else if hovered {
+                        0.20
+                    } else {
+                        0.13
+                    };
+                    let fill = blend_rgb(p.bg_surface, p.accent_success, t);
+                    let border = if hovered || pressed {
+                        p.accent_success
+                    } else {
+                        blend_rgb(p.bg_surface, p.accent_success, 0.72)
+                    };
+                    let text_col = blend_rgb(p.accent_success, p.text_primary, 0.18);
+                    let top_hl = blend_rgb(fill, Color32::WHITE, 0.22);
+                    let rim = blend_rgb(p.accent_success, p.border_strong, 0.32);
+                    (fill, border, text_col, Some(top_hl), Some(rim))
+                }
             }
         };
 

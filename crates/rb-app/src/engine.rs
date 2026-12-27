@@ -46,6 +46,7 @@ pub struct Engine {
     last_open_failure: Option<Instant>,
     stop_deadline: Option<Instant>,
     last_demand: bool,
+    loopback_available: bool,
     last_stat_at: Instant,
     last_cap_count: u64,
     last_out_count: u64,
@@ -87,6 +88,7 @@ impl Engine {
             last_open_failure: None,
             stop_deadline: None,
             last_demand: false,
+            loopback_available: detect_loopback_device().is_some(),
             last_stat_at: Instant::now(),
             last_cap_count: 0,
             last_out_count: 0,
@@ -101,6 +103,11 @@ impl Engine {
         self.selected_idx = prev_path
             .and_then(|p| self.cameras.iter().position(|c| c.path == p))
             .unwrap_or_else(|| pick_default_camera_idx(&self.cameras));
+        self.loopback_available = detect_loopback_device().is_some();
+    }
+
+    pub fn loopback_available(&self) -> bool {
+        self.loopback_available
     }
 
     pub fn cameras(&self) -> &[CameraInfo] {
@@ -286,6 +293,7 @@ impl Engine {
             let (tx, rx) = triple_buffer::<Frame>();
             (path, tx, rx)
         });
+        self.loopback_available = loopback.is_some();
         let (lb_tx, lb_arg) = match loopback {
             Some((path, tx, rx)) => (Some(tx), Some((path, rx))),
             None => (None, None),
