@@ -9,8 +9,12 @@ case "${ARCH}" in
 esac
 
 TOOLING_DIR="${ROOT_DIR}/.tooling"
-PODMAN_ROOT="${TOOLING_DIR}/podman-root"
-PODMAN_RUN="${TOOLING_DIR}/podman-run"
+PODMAN_ROOT="${PODMAN_ROOT:-${TOOLING_DIR}/podman-root}"
+PODMAN_RUN="${PODMAN_RUN:-${TOOLING_DIR}/podman-run}"
+if (( ${#PODMAN_RUN} > 50 )); then
+  PODMAN_RUN="/tmp/rb-pr-$(id -u)"
+  echo "INFO: PODMAN_RUN exceeded Podman's 50-char limit; using ${PODMAN_RUN}"
+fi
 CARGO_DIR="${TOOLING_DIR}/cargo"
 RUSTUP_DIR="${TOOLING_DIR}/rustup"
 APPDIR="${ROOT_DIR}/packaging/appimage/AppDir"
@@ -23,6 +27,9 @@ VERSION="$(awk -F'"' '/^version = / { print $2; exit }' "${ROOT_DIR}/Cargo.toml"
 mkdir -p "${PODMAN_ROOT}" "${PODMAN_RUN}" "${CARGO_DIR}" "${RUSTUP_DIR}" "${TOOLING_DIR}/home" "${TOOLING_DIR}/tmp" "${DIST_DIR}"
 
 PODMAN=(podman --root "${PODMAN_ROOT}" --runroot "${PODMAN_RUN}")
+if [[ -n "${PODMAN_CGROUP_MANAGER:-}" ]]; then
+  PODMAN+=(--cgroup-manager "${PODMAN_CGROUP_MANAGER}")
+fi
 RUN_ARGS=(
   --rm
   --security-opt label=disable

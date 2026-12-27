@@ -51,6 +51,11 @@ jobs:
             libvulkan1 \
             mesa-vulkan-drivers \
             curl
+          ME="$(whoami)"
+          if ! grep -q "^${ME}:" /etc/subuid 2>/dev/null; then
+            sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "${ME}"
+          fi
+          podman --version
 
       - name: Cache embedded RVM FP16 model
         uses: actions/cache@v6
@@ -62,6 +67,8 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           MAX_GLIBC: "2.36"
+          PODMAN_RUN: /tmp/rb-pr
+          PODMAN_CGROUP_MANAGER: cgroupfs
           REQUIRE_APPSTREAM: "1"
           REQUIRE_XVFB: "1"
         run: ./packaging/appimage/build-appimage.sh
