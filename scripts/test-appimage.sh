@@ -6,7 +6,7 @@ set -euo pipefail
 #
 # Usage: scripts/test-appimage.sh <APPIMAGE> <APPDIR> <ARCH: x86_64|aarch64>
 # Env overrides:
-#   MAX_GLIBC=2.36         Max allowed undefined GLIBC symbol version (set higher on non-Bookworm CI)
+#   MAX_GLIBC=2.39         Max allowed undefined GLIBC symbol version (Ubuntu 24.04 baseline)
 #   MAX_BIN_MIB=55         Max uncompressed binary size budget (MiB)
 #   MAX_APPIMAGE_MIB=25    Max compressed AppImage size budget (MiB)
 #   MAX_COLDSTART_MS=150   Max mean `--version` latency (ms)
@@ -18,7 +18,7 @@ set -euo pipefail
 APPIMAGE="$(readlink -f "${1:?AppImage path required}")"
 APPDIR="$(readlink -f "${2:?AppDir path required}")"
 ARCH="${3:-$(uname -m)}"
-MAX_GLIBC="${MAX_GLIBC:-2.36}"
+MAX_GLIBC="${MAX_GLIBC:-2.39}"
 MAX_BIN_MIB="${MAX_BIN_MIB:-55}"
 MAX_APPIMAGE_MIB="${MAX_APPIMAGE_MIB:-25}"
 MAX_COLDSTART_MS="${MAX_COLDSTART_MS:-150}"

@@ -9,64 +9,32 @@ case "${ARCH}" in
 esac
 
 TOOLING_DIR="${ROOT_DIR}/.tooling"
-PODMAN_ROOT="${PODMAN_ROOT:-${TOOLING_DIR}/podman-root}"
-PODMAN_RUN="${PODMAN_RUN:-${TOOLING_DIR}/podman-run}"
-if (( ${#PODMAN_RUN} > 50 )); then
-  PODMAN_RUN="/tmp/rb-pr-$(id -u)"
-  echo "INFO: PODMAN_RUN exceeded Podman's 50-char limit; using ${PODMAN_RUN}"
-fi
-CARGO_DIR="${TOOLING_DIR}/cargo"
-RUSTUP_DIR="${TOOLING_DIR}/rustup"
-APPDIR="${ROOT_DIR}/packaging/appimage/AppDir"
-DIST_DIR="${ROOT_DIR}/dist"
-IMAGE_TAG="localhost/rustbooth-builder:bookworm-${ARCH}"
-APPIMAGETOOL="${TOOLING_DIR}/appimagetool-${ARCH}.AppImage"
+APPDIR="${APPDIR:-${ROOT_DIR}/packaging/appimage/AppDir}"
+OUT_DIR="${OUT_DIR:-${ROOT_DIR}/dist}"
+APPIMAGETOOL="${APPIMAGETOOL:-${TOOLING_DIR}/appimagetool-${ARCH}.AppImage}"
 APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
+MAX_GLIBC="${MAX_GLIBC:-2.39}"
 VERSION="$(awk -F'"' '/^version = / { print $2; exit }' "${ROOT_DIR}/Cargo.toml")"
 
-mkdir -p "${PODMAN_ROOT}" "${PODMAN_RUN}" "${CARGO_DIR}" "${RUSTUP_DIR}" "${TOOLING_DIR}/home" "${TOOLING_DIR}/tmp" "${DIST_DIR}"
-
-PODMAN=(podman --root "${PODMAN_ROOT}" --runroot "${PODMAN_RUN}")
-if [[ -n "${PODMAN_CGROUP_MANAGER:-}" ]]; then
-  PODMAN+=(--cgroup-manager "${PODMAN_CGROUP_MANAGER}")
-fi
-RUN_ARGS=(
-  --rm
-  --security-opt label=disable
-  --userns=keep-id
-  -v "${ROOT_DIR}:/workspace"
-  -e HOME=/workspace/.tooling/home
-  -e CARGO_HOME=/workspace/.tooling/cargo
-  -e RUSTUP_HOME=/workspace/.tooling/rustup
-  -e CARGO_TERM_COLOR=always
-)
-
-if ! "${PODMAN[@]}" image exists "${IMAGE_TAG}"; then
-  echo "[1/6] Building Debian Bookworm (${ARCH}, glibc 2.36) builder image in project .tooling/..."
-  TMPDIR="${TOOLING_DIR}/tmp" "${PODMAN[@]}" build \
-    -t "${IMAGE_TAG}" \
-    -f "${ROOT_DIR}/packaging/appimage/Containerfile" \
-    "${ROOT_DIR}/packaging/appimage"
-else
-  echo "[1/6] Reusing cached builder image ${IMAGE_TAG}"
+# Prefer project-local cargo/rustup if present without modifying global tooling.
+if [[ -x "${TOOLING_DIR}/cargo/bin/cargo" ]]; then
+  export CARGO_HOME="${CARGO_HOME:-${TOOLING_DIR}/cargo}"
+  export RUSTUP_HOME="${RUSTUP_HOME:-${TOOLING_DIR}/rustup}"
+  export PATH="${TOOLING_DIR}/cargo/bin:${PATH}"
 fi
 
-echo "[2/6] Ensuring project-local Rust toolchain exists under .tooling/..."
-if [[ ! -s "${RUSTUP_DIR}/settings.toml" ]] || [[ ! -x "${CARGO_DIR}/bin/rustc" ]]; then
-  TMPDIR="${TOOLING_DIR}/tmp" "${PODMAN[@]}" run "${RUN_ARGS[@]}" \
-    "${IMAGE_TAG}" \
-    bash -lc 'curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable --profile minimal'
+mkdir -p "${OUT_DIR}" "$(dirname "${APPIMAGETOOL}")"
+
+if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
+  echo "[1/4] Ensuring pinned embedded RVM FP16 model exists..."
+  "${ROOT_DIR}/scripts/download-models.sh"
+
+  echo "[2/4] Running workspace tests and release build (${ARCH})..."
+  cargo test --workspace --locked
+  cargo build --release --workspace --locked
 fi
 
-echo "[3/6] Ensuring pinned embedded RVM FP16 model exists..."
-"${ROOT_DIR}/scripts/download-models.sh"
-
-echo "[4/6] Running unit tests and release build inside Debian Bookworm container..."
-TMPDIR="${TOOLING_DIR}/tmp" "${PODMAN[@]}" run "${RUN_ARGS[@]}" \
-  "${IMAGE_TAG}" \
-  bash -c 'export PATH="/workspace/.tooling/cargo/bin:${PATH}"; cargo test --workspace --locked && cargo build --release --workspace --locked'
-
-echo "[5/6] Assembling AppDir (${ARCH}, v${VERSION})..."
+echo "[3/4] Assembling AppDir (${ARCH}, v${VERSION})..."
 rm -rf "${APPDIR}"
 mkdir -p \
   "${APPDIR}/usr/bin" \
@@ -94,7 +62,7 @@ cp "${ROOT_DIR}/assets/icons/rustbooth.png" "${APPDIR}/usr/share/icons/hicolor/5
 cp "${ROOT_DIR}/assets/icons/rustbooth-256.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/rustbooth.png"
 cp "${ROOT_DIR}/assets/icons/rustbooth-128.png" "${APPDIR}/usr/share/icons/hicolor/128x128/apps/rustbooth.png"
 cp "${ROOT_DIR}/assets/icons/rustbooth-64.png" "${APPDIR}/usr/share/icons/hicolor/64x64/apps/rustbooth.png"
-ln -sf "rustbooth.png" "${APPDIR}/.DirIcon"
+ln -sf "rustbooth.png" "$APPDIR/.DirIcon"
 
 cat > "${APPDIR}/AppRun" <<'EOF'
 #!/usr/bin/env sh
@@ -106,17 +74,17 @@ chmod 755 "${APPDIR}/AppRun"
 echo "--- Dynamic libraries linked by rustbooth (host-provided by design) ---"
 ldd "${APPDIR}/usr/bin/rustbooth"
 
-echo "[6/6] Packaging & validating RustBooth-${ARCH}.AppImage..."
+echo "[4/4] Packaging & validating RustBooth-${ARCH}.AppImage..."
 if [[ ! -x "${APPIMAGETOOL}" ]]; then
   curl -fsSL -o "${APPIMAGETOOL}" "${APPIMAGETOOL_URL}"
   chmod 755 "${APPIMAGETOOL}"
 fi
 
-OUT_IMG="${DIST_DIR}/RustBooth-${ARCH}.AppImage"
+OUT_IMG="${OUT_DIR}/RustBooth-${ARCH}.AppImage"
 rm -f "${OUT_IMG}" "${OUT_IMG}.sha256"
 ARCH="${ARCH}" "${APPIMAGETOOL}" --appimage-extract-and-run "${APPDIR}" "${OUT_IMG}"
 chmod 755 "${OUT_IMG}"
-(cd "${DIST_DIR}" && sha256sum "$(basename "${OUT_IMG}")" > "$(basename "${OUT_IMG}").sha256")
+(cd "${OUT_DIR}" && sha256sum "$(basename "${OUT_IMG}")" > "$(basename "${OUT_IMG}").sha256")
 
-"${ROOT_DIR}/scripts/test-appimage.sh" "${OUT_IMG}" "${APPDIR}" "${ARCH}"
+MAX_GLIBC="${MAX_GLIBC}" "${ROOT_DIR}/scripts/test-appimage.sh" "${OUT_IMG}" "${APPDIR}" "${ARCH}"
 ls -lh "${OUT_IMG}" "${OUT_IMG}.sha256"

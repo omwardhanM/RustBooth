@@ -11,7 +11,7 @@ jobs:
   build-appimage:
     name: Build AppImage (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -25,24 +25,31 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install host tools
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.arch }}
+
+      - name: Install Linux build and validation dependencies
         run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            podman \
-            uidmap \
-            slirp4netns \
-            fuse-overlayfs \
+            build-essential \
+            ca-certificates \
+            clang \
+            curl \
             desktop-file-utils \
             appstream \
             file \
             binutils \
-            xvfb \
-            x11-utils \
-            libpipewire-0.3-0 \
-            libwayland-client0 \
-            libxkbcommon0 \
+            libclang-dev \
+            libpipewire-0.3-dev \
+            libspa-0.2-dev \
+            libvulkan-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
             libxkbcommon-x11-0 \
             libx11-xcb1 \
             libxcursor1 \
@@ -50,12 +57,9 @@ jobs:
             libxrandr2 \
             libvulkan1 \
             mesa-vulkan-drivers \
-            curl
-          ME="$(whoami)"
-          if ! grep -q "^${ME}:" /etc/subuid 2>/dev/null; then
-            sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "${ME}"
-          fi
-          podman --version
+            pkg-config \
+            xvfb \
+            x11-utils
 
       - name: Cache embedded RVM FP16 model
         uses: actions/cache@v6
@@ -63,12 +67,10 @@ jobs:
           path: crates/rb-segment/models/rvm_mobilenetv3_fp16.onnx
           key: rvm-fp16-6a0d5ce6cc177026
 
-      - name: Build, audit & validate Bookworm AppImage (glibc <= 2.36)
+      - name: Build, package & validate AppImage
         env:
           ARCH: ${{ matrix.arch }}
-          MAX_GLIBC: "2.36"
-          PODMAN_RUN: /tmp/rb-pr
-          PODMAN_CGROUP_MANAGER: cgroupfs
+          MAX_GLIBC: "2.39"
           REQUIRE_APPSTREAM: "1"
           REQUIRE_XVFB: "1"
         run: ./packaging/appimage/build-appimage.sh

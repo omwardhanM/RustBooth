@@ -30,7 +30,7 @@ RustBooth sits between your physical webcam and your video-call apps (Chrome, Ch
 
 ## Installation
 
-Prebuilt AppImages are published on [GitHub Releases](https://github.com/omwardhanM/RustBooth/releases) with `.sha256` checksum files.
+Prebuilt AppImages are published on [GitHub Releases](https://github.com/omwardhanM/RustBooth/releases) with `.sha256` checksum files (requires `glibc 2.39+`, e.g., Ubuntu 24.04+, Debian 13+, Linux Mint 22+, Fedora, or Arch).
 
 | Platform | Package | Download |
 | --- | --- | --- |
@@ -67,20 +67,20 @@ Prebuilt AppImages are published on [GitHub Releases](https://github.com/omwardh
 
 ## Building from Source
 
-Using `podman` (recommended — builds a portable AppImage in a clean container):
+Install Linux build dependencies first (on Ubuntu/Debian: `build-essential clang libclang-dev pkg-config libpipewire-0.3-dev libspa-0.2-dev libvulkan-dev libwayland-dev libxkbcommon-dev desktop-file-utils appstream`), then:
 
 ```bash
 git clone https://github.com/omwardhanM/RustBooth.git
 cd RustBooth
-./packaging/appimage/build-appimage.sh
-```
-
-Or with a local Rust toolchain:
-
-```bash
 ./scripts/download-models.sh
 cargo test --workspace --locked
 cargo run --release
+```
+
+To build and validate the AppImage:
+
+```bash
+./packaging/appimage/build-appimage.sh
 ```
 
 ## Feedback
