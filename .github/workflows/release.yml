@@ -97,7 +97,8 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           ls -lh release-assets
-          gh release create "$TAG" release-assets/* --generate-notes --verify-tag
+          gh release create --repo "$REPO" "$TAG" release-assets/* --generate-notes --verify-tag
