@@ -214,9 +214,9 @@ fn main() -> Result<()> {
         .with_transparent(true)
         .with_app_id(APP_ID);
     if let Some(ref icon) = app_icon {
-        // Use a 256×256 window icon (256 KiB vs 1 MiB for 512×512) so X11 `_NET_WM_ICON`
-        // stays crisp and well within X server / dock limits.
-        let win_icon_size = 256usize;
+        // Use a 128×128 window icon (64 KiB) so X11 `_NET_WM_ICON` stays crisp at 2× dock
+        // scaling while fitting comfortably under even non-BIG-REQUESTS 256 KiB X11 limits.
+        let win_icon_size = 128usize;
         let rgba = if icon.width as usize > win_icon_size || icon.height as usize > win_icon_size {
             bg_loader::downsample_rgba(
                 &icon.data,
@@ -243,11 +243,18 @@ fn main() -> Result<()> {
     // Prefer X11/XWayland when DISPLAY is set because winit 0.30's native Wayland
     // backend lacks drag-and-drop (wl_data_device) and window hide/show (Visible(false)).
     let event_loop_builder: Option<eframe::EventLoopBuilderHook> = Some(Box::new(|builder| {
-        let user_forced = std::env::var_os("WINIT_UNIX_BACKEND").is_some_and(|v| !v.is_empty());
-        let has_x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
-        if !user_forced && has_x11 {
-            use winit::platform::x11::EventLoopBuilderExtX11 as _;
-            builder.with_x11();
+        let forced = std::env::var("WINIT_UNIX_BACKEND").ok();
+        let display = std::env::var("DISPLAY").ok();
+        match select_unix_backend(forced.as_deref(), display.as_deref()) {
+            UnixBackend::X11 => {
+                use winit::platform::x11::EventLoopBuilderExtX11 as _;
+                builder.with_x11();
+            }
+            UnixBackend::Wayland => {
+                use winit::platform::wayland::EventLoopBuilderExtWayland as _;
+                builder.with_wayland();
+            }
+            UnixBackend::Default => {}
         }
     }));
     let options = eframe::NativeOptions {
@@ -260,7 +267,8 @@ fn main() -> Result<()> {
         "RustBooth",
         options,
         Box::new(move |cc| {
-            set_x11_wm_class(cc, APP_ID, APP_ID);
+            let wm_class_ok = set_x11_wm_class(cc, APP_ID, APP_ID);
+            tracing::debug!("set_x11_wm_class={wm_class_ok}");
             ui::theme::configure_fonts(&cc.egui_ctx);
             let hide_supported = supports_window_hide(cc);
             let app = RustBoothApp::new(
@@ -290,34 +298,67 @@ fn supports_window_hide(cc: &eframe::CreationContext<'_>) -> bool {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnixBackend {
+    X11,
+    Wayland,
+    Default,
+}
+
+fn select_unix_backend(winit_backend: Option<&str>, display: Option<&str>) -> UnixBackend {
+    if let Some(val) = winit_backend.map(str::trim).filter(|s| !s.is_empty()) {
+        if val.eq_ignore_ascii_case("x11") {
+            return UnixBackend::X11;
+        }
+        if val.eq_ignore_ascii_case("wayland") {
+            return UnixBackend::Wayland;
+        }
+    }
+    if display.is_some_and(|d| !d.trim().is_empty()) {
+        UnixBackend::X11
+    } else {
+        UnixBackend::Default
+    }
+}
+
 /// Ensures both X11 `WM_CLASS` strings (`instance`, `class`) equal `APP_ID`.
-/// `egui-winit 0.38` passes `with_name(app_id, "")`, leaving the general class empty,
+/// `egui-winit 0.38` passes `with_name(app_id, "")`, leaving the instance part empty,
 /// which prevents docks and Gear Lever launchers from grouping the running window.
-fn set_x11_wm_class(cc: &eframe::CreationContext<'_>, instance: &str, class: &str) {
+fn set_x11_wm_class(cc: &eframe::CreationContext<'_>, instance: &str, class: &str) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
 
-    let Ok(handle) = cc.window_handle() else {
-        return;
+    let handle = match cc.window_handle() {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::warn!("set_x11_wm_class: window_handle failed: {e}");
+            return false;
+        }
     };
     let window_id: u32 = match handle.as_raw() {
         RawWindowHandle::Xlib(h) => match u32::try_from(h.window) {
             Ok(id) if id != 0 => id,
-            _ => return,
+            _ => {
+                tracing::warn!("set_x11_wm_class: invalid Xlib window id {}", h.window);
+                return false;
+            }
         },
         RawWindowHandle::Xcb(h) => h.window.get(),
-        _ => return,
+        _ => return true,
     };
-    let Ok((conn, _)) = x11rb::rust_connection::RustConnection::connect(None) else {
-        return;
+    let (conn, _) = match x11rb::rust_connection::RustConnection::connect(None) {
+        Ok(pair) => pair,
+        Err(e) => {
+            tracing::warn!("set_x11_wm_class: X11 connect failed: {e}");
+            return false;
+        }
     };
     let mut payload = Vec::with_capacity(instance.len() + class.len() + 2);
     payload.extend_from_slice(instance.as_bytes());
     payload.push(0);
     payload.extend_from_slice(class.as_bytes());
     payload.push(0);
-    let _ = conn.change_property(
+    let cookie = match conn.change_property(
         PropMode::REPLACE,
         window_id,
         AtomEnum::WM_CLASS,
@@ -325,8 +366,18 @@ fn set_x11_wm_class(cc: &eframe::CreationContext<'_>, instance: &str, class: &st
         8,
         payload.len() as u32,
         &payload,
-    );
-    let _ = conn.flush();
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("set_x11_wm_class: change_property send failed: {e}");
+            return false;
+        }
+    };
+    if let Err(e) = cookie.check() {
+        tracing::warn!("set_x11_wm_class: X11 rejected WM_CLASS on {window_id:#x}: {e}");
+        return false;
+    }
+    true
 }
 
 fn run_smoke_test(device: Option<&str>, initial_fx: FxSettings, initial_seg: bool) -> Result<()> {
@@ -473,5 +524,26 @@ mod tests {
         assert_eq!(cli.bg_preset, Some(BgPreset::Office));
         assert_eq!(cli.bg_image, Some(PathBuf::from("/tmp/bg.webp")));
         assert!(parse_args(["-v".into()]).unwrap().version);
+    }
+
+    #[test]
+    fn selects_unix_backend_correctly() {
+        assert_eq!(select_unix_backend(None, Some(":0")), UnixBackend::X11);
+        assert_eq!(select_unix_backend(Some(""), Some(":0")), UnixBackend::X11);
+        assert_eq!(select_unix_backend(None, None), UnixBackend::Default);
+        assert_eq!(select_unix_backend(None, Some("   ")), UnixBackend::Default);
+        assert_eq!(
+            select_unix_backend(Some("wayland"), Some(":0")),
+            UnixBackend::Wayland
+        );
+        assert_eq!(
+            select_unix_backend(Some("WAYLAND"), Some(":0")),
+            UnixBackend::Wayland
+        );
+        assert_eq!(select_unix_backend(Some("x11"), None), UnixBackend::X11);
+        assert_eq!(
+            select_unix_backend(Some("X11"), Some(":99")),
+            UnixBackend::X11
+        );
     }
 }

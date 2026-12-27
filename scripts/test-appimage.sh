@@ -73,30 +73,45 @@ grep -qx 'StartupWMClass=rustbooth' "${DESKTOP_FILE}" || fail "StartupWMClass=ru
 grep -qx 'Icon=rustbooth' "${DESKTOP_FILE}" || fail "Icon=rustbooth missing from .desktop"
 pass "AppDir layout & desktop-file-validate passed"
 
-# Icon lookup completeness (matches appimage.github.io worker.sh order + Gear Lever)
-for rel in \
-  "usr/share/icons/hicolor/scalable/apps/rustbooth.svg" \
-  "usr/share/icons/hicolor/64x64/apps/rustbooth.png" \
-  "usr/share/icons/hicolor/128x128/apps/rustbooth.png" \
-  "usr/share/icons/hicolor/256x256/apps/rustbooth.png" \
-  "usr/share/icons/hicolor/512x512/apps/rustbooth.png"; do
-  [[ -s "${APPDIR}/${rel}" ]] || fail "Missing icon: ${rel}"
-done
-pass "All hicolor icon sizes (scalable, 64, 128, 256, 512) present"
+TMP_VER="$(mktemp)"
+SMOKE_LOG="$(mktemp)"
+TEST_RT=""
+TEST_CFG=""
+TEST_LOG=""
+cleanup_tmp() {
+  rm -f "${TMP_VER}" "${SMOKE_LOG}" "${TEST_LOG}"
+  if [[ -n "${TEST_RT}" ]]; then rm -rf "${TEST_RT}"; fi
+  if [[ -n "${TEST_CFG}" ]]; then rm -rf "${TEST_CFG}"; fi
+}
+trap cleanup_tmp EXIT
 
-# AppStream validation
+# Icon lookup completeness + exact PNG dimensions (matches appimage.github.io worker.sh + Gear Lever)
+[[ -s "${APPDIR}/usr/share/icons/hicolor/scalable/apps/rustbooth.svg" ]] || fail "Missing scalable SVG icon"
+for spec in "64:64 x 64" "128:128 x 128" "256:256 x 256" "512:512 x 512"; do
+  sz="${spec%%:*}"
+  dims="${spec#*:}"
+  rel="usr/share/icons/hicolor/${sz}x${sz}/apps/rustbooth.png"
+  [[ -s "${APPDIR}/${rel}" ]] || fail "Missing icon: ${rel}"
+  file -b "${APPDIR}/${rel}" | grep -q "PNG image data, ${dims}," || fail "Icon ${rel} has unexpected dimensions: $(file -b "${APPDIR}/${rel}")"
+done
+pass "All hicolor icon sizes (scalable, 64, 128, 256, 512) present with exact dimensions"
+
+# AppStream validation & version match
 APPDATA="$(find "${APPDIR}/usr/share/metainfo" -maxdepth 1 -name '*appdata.xml' 2>/dev/null | head -n 1 || true)"
 [[ -n "${APPDATA}" ]] || fail "Missing AppStream *appdata.xml under usr/share/metainfo"
+EXPECTED_VER="$(awk -F= '/^X-AppImage-Version=/ { print $2; exit }' "${DESKTOP_FILE}")"
+[[ -n "${EXPECTED_VER}" ]] || fail "X-AppImage-Version missing from ${DESKTOP_FILE}"
+grep -q "<release version=\"${EXPECTED_VER}\"" "${APPDATA}" || fail "AppStream <release version=\"${EXPECTED_VER}\"> missing in ${APPDATA}"
 if command -v appstreamcli >/dev/null; then
   appstreamcli validate-tree "${APPDIR}" || fail "appstreamcli validate-tree failed"
-  pass "AppStream metadata validated cleanly"
+  pass "AppStream metadata validated cleanly (v${EXPECTED_VER})"
 elif [[ "${REQUIRE_APPSTREAM:-0}" == "1" ]]; then
   fail "appstreamcli required but not installed"
 else
   warn "Skipping appstreamcli validate-tree (not installed)"
 fi
 
-# 4. Forbidden bundled library audit + check-libc.sh undefined GLIBC version check
+# 4. Forbidden bundled library audit + dynamic link completeness + check-libc.sh GLIBC check
 if find "${APPDIR}" -type f \( \
   -name 'libc.so*' -o -name 'libvulkan*' -o -name 'libGL*.so*' -o -name 'libEGL*.so*' \
   -o -name 'libpipewire*' -o -name 'libspa*' -o -name 'libdbus*' -o -name 'libgtk*' -o -name 'libX11*' \
@@ -104,9 +119,12 @@ if find "${APPDIR}" -type f \( \
   fail "Forbidden host library found bundled inside AppDir"
 fi
 
+if ldd "${BIN}" 2>&1 | grep -q 'not found'; then
+  ldd "${BIN}" >&2
+  fail "Unresolved shared library dependency in ${BIN}"
+fi
+
 # Check every ELF inside AppDir for *UND* GLIBC_* versions
-TMP_VER="$(mktemp)"
-trap 'rm -f "${TMP_VER}"' EXIT
 while IFS= read -r -d '' f; do
   [[ "$(od -An -tx1 -N4 "${f}" 2>/dev/null | tr -d ' \n')" == "7f454c46" ]] || continue
   objdump -T "${f}" 2>/dev/null | grep '\*UND\*' | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/GLIBC_//' >> "${TMP_VER}" || true
@@ -145,14 +163,9 @@ fi
 export APPIMAGE_EXTRACT_AND_RUN=1
 
 # 6. CLI contract tests (executed from /tmp to catch cwd assumptions)
-EXPECTED_VER="$(awk -F'"' '/^version = / { print $2; exit }' "$(dirname "${APPDIR}")/../../Cargo.toml" 2>/dev/null || true)"
 for flag in --version -V -v; do
   OUT="$(cd /tmp && "${APPIMAGE}" "${flag}")"
-  if [[ -n "${EXPECTED_VER}" ]]; then
-    [[ "${OUT}" == "rustbooth ${EXPECTED_VER}" ]] || fail "${flag} printed '${OUT}', expected 'rustbooth ${EXPECTED_VER}'"
-  else
-    [[ "${OUT}" =~ ^rustbooth\ [0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "${flag} printed unexpected '${OUT}'"
-  fi
+  [[ "${OUT}" == "rustbooth ${EXPECTED_VER}" ]] || fail "${flag} printed '${OUT}', expected 'rustbooth ${EXPECTED_VER}'"
 done
 for flag in --help -h; do
   OUT="$(cd /tmp && "${APPIMAGE}" "${flag}")"
@@ -167,16 +180,15 @@ done
 pass "CLI contract & negative flag checks passed"
 
 # 7. PipeWire smoke test (from /tmp)
-if (cd /tmp && "${APPIMAGE}" --smoke-test >/tmp/rb-smoke.log 2>&1); then
-  grep -q 'smoke_test pipewire=' /tmp/rb-smoke.log || fail "Missing smoke_test line in output"
-  pass "PipeWire smoke test passed: $(grep 'smoke_test' /tmp/rb-smoke.log)"
+if (cd /tmp && "${APPIMAGE}" --smoke-test >"${SMOKE_LOG}" 2>&1); then
+  grep -q 'smoke_test pipewire=' "${SMOKE_LOG}" || fail "Missing smoke_test line in output"
+  pass "PipeWire smoke test passed: $(grep 'smoke_test' "${SMOKE_LOG}")"
 elif [[ "${REQUIRE_PIPEWIRE:-0}" == "1" ]]; then
-  cat /tmp/rb-smoke.log >&2
+  cat "${SMOKE_LOG}" >&2
   fail "PipeWire smoke test failed with REQUIRE_PIPEWIRE=1"
 else
   warn "Skipping required PipeWire smoke test (no daemon reachable in this environment)"
 fi
-rm -f /tmp/rb-smoke.log
 
 # 8. Headless X11 GUI & dock-icon metadata check (xvfb-run + xprop)
 if command -v xvfb-run >/dev/null && command -v xprop >/dev/null; then
@@ -184,9 +196,13 @@ if command -v xvfb-run >/dev/null && command -v xprop >/dev/null; then
   TEST_CFG="$(mktemp -d)"
   TEST_LOG="$(mktemp)"
   XDG_RUNTIME_DIR="${TEST_RT}" XDG_CONFIG_HOME="${TEST_CFG}" \
-    LIBGL_ALWAYS_SOFTWARE=1 WINIT_UNIX_BACKEND=x11 APPIMAGE_EXTRACT_AND_RUN=1 \
+    WAYLAND_DISPLAY="" LIBGL_ALWAYS_SOFTWARE=1 WINIT_UNIX_BACKEND=x11 APPIMAGE_EXTRACT_AND_RUN=1 \
     xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
       set -euo pipefail
+      APPIMAGE="$1"
+      TEST_RT="$2"
+      TEST_LOG="$3"
+      SOCK="${TEST_RT}/io.github.omwardhanm.rustbooth.instance.sock"
       APP_PID=""
       cleanup() {
         if [[ -n "${APP_PID}" ]]; then
@@ -195,35 +211,84 @@ if command -v xvfb-run >/dev/null && command -v xprop >/dev/null; then
         fi
       }
       trap cleanup EXIT
-      "'"${APPIMAGE}"'" >"'"${TEST_LOG}"'" 2>&1 &
-      APP_PID=$!
 
-      WIN_ID=""
-      for _ in $(seq 1 60); do
-        if ! kill -0 "${APP_PID}" 2>/dev/null; then
-          cat "'"${TEST_LOG}"'" >&2
-          exit 1
+      find_and_verify_window() {
+        local win_id="" last_props=""
+        for _ in $(seq 1 60); do
+          if ! kill -0 "${APP_PID}" 2>/dev/null; then
+            echo "App exited prematurely" >&2
+            cat "${TEST_LOG}" >&2
+            return 1
+          fi
+          local candidates=""
+          candidates="$(xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -oE "0x[0-9a-f]+" || true)"
+          if command -v xwininfo >/dev/null; then
+            local tree_ids
+            tree_ids="$(xwininfo -root -tree 2>/dev/null | grep -i "rustbooth" | grep -oE "0x[0-9a-f]+" || true)"
+            candidates="${candidates}"$'\''\n'\''"${tree_ids}"
+          fi
+          for w in $(printf "%s\n" "${candidates}" | awk "NF && !seen[\$0]++"); do
+            local props
+            props="$(xprop -id "${w}" WM_CLASS _NET_WM_NAME 2>/dev/null || true)"
+            if echo "${props}" | grep -qi "rustbooth"; then
+              last_props="${props}"
+              if echo "${props}" | grep -qF "WM_CLASS(STRING) = \"rustbooth\", \"rustbooth\"" \
+                && echo "${props}" | grep -qF "_NET_WM_NAME(UTF8_STRING) = \"RustBooth\""; then
+                win_id="${w}"
+                break
+              fi
+            fi
+          done
+          [[ -n "${win_id}" ]] && break
+          sleep 0.25
+        done
+        if [[ -z "${win_id}" ]]; then
+          echo "No mapped RustBooth X11 window with valid WM_CLASS/_NET_WM_NAME found. Last props:" >&2
+          echo "${last_props:-<none>}" >&2
+          cat "${TEST_LOG}" >&2
+          return 1
         fi
-        WIN_ID="$(xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -oE "0x[0-9a-f]+" | head -n 1 || true)"
-        if [[ -z "${WIN_ID}" ]] && command -v xwininfo >/dev/null; then
-          WIN_ID="$(xwininfo -root -tree 2>/dev/null | grep -i "rustbooth" | head -n 1 | grep -oE "0x[0-9a-f]+" || true)"
+        # Use explicit 32-bit cardinal format: xprop default icon formatter omits large icons.
+        local icon_raw icon_dims nonzero
+        icon_raw="$(xprop -id "${win_id}" -f _NET_WM_ICON 32c -len 32768 _NET_WM_ICON 2>&1)"
+        icon_dims="$(echo "${icon_raw}" | head -n 1 | grep -oE "[0-9]+, [0-9]+" | head -n 1 || true)"
+        if [[ -z "${icon_dims}" ]]; then
+          echo "Invalid or empty _NET_WM_ICON: $(echo "${icon_raw}" | cut -c1-200)" >&2
+          return 1
         fi
-        [[ -n "${WIN_ID}" ]] && break
-        sleep 0.25
-      done
-      [[ -n "${WIN_ID}" ]] || { echo "No mapped X11 window found" >&2; cat "'"${TEST_LOG}"'" >&2; exit 1; }
-      PROPS="$(xprop -id "${WIN_ID}" WM_CLASS _NET_WM_NAME _NET_WM_ICON 2>&1)"
-      echo "${PROPS}"
-      echo "${PROPS}" | grep -q "WM_CLASS(STRING) = \"rustbooth\", \"rustbooth\"" || { echo "Bad WM_CLASS: ${PROPS}" >&2; exit 1; }
-      echo "${PROPS}" | grep -qi "_NET_WM_ICON" || { echo "Missing _NET_WM_ICON" >&2; exit 1; }
+        local iw ih
+        iw="${icon_dims%, *}"
+        ih="${icon_dims#*, }"
+        if (( iw < 16 || ih < 16 || iw != ih )); then
+          echo "Unexpected _NET_WM_ICON dimensions: ${iw}x${ih}" >&2
+          return 1
+        fi
+        nonzero="$(echo "${icon_raw}" | tr "," "\n" | awk "NR>1 { gsub(/[^0-9]/, \"\"); if (\$0 != \"\" && \$0 != 0) n++ } END { print n+0 }")"
+        if (( nonzero < 16 )); then
+          echo "_NET_WM_ICON appears blank (nonzero=${nonzero})" >&2
+          return 1
+        fi
+        echo "X11 window ${win_id}: WM_CLASS=(\"rustbooth\",\"rustbooth\"), _NET_WM_NAME=\"RustBooth\", _NET_WM_ICON=${iw}x${ih} (nonzero=${nonzero})"
+      }
+
+      # First launch: verify window properties, dock icon pixels, and single-instance socket.
+      "${APPIMAGE}" >"${TEST_LOG}" 2>&1 &
+      APP_PID=$!
+      find_and_verify_window
+      [[ -S "${SOCK}" ]] || { echo "Expected single-instance socket missing: ${SOCK}" >&2; exit 1; }
       kill -TERM "${APP_PID}"
       wait "${APP_PID}" || true
       APP_PID=""
-    '
-  SOCK="${TEST_RT}/io.github.omwardhanm.rustbooth.instance.sock"
-  [[ ! -e "${SOCK}" ]] || warn "Instance socket left behind after SIGTERM: ${SOCK}"
-  rm -rf "${TEST_RT}" "${TEST_CFG}" "${TEST_LOG}"
-  pass "Xvfb X11 window, WM_CLASS=('rustbooth','rustbooth'), and _NET_WM_ICON verified"
+
+      # Second launch: verify clean recovery if SIGTERM left a stale socket behind.
+      "${APPIMAGE}" >"${TEST_LOG}" 2>&1 &
+      APP_PID=$!
+      find_and_verify_window
+      kill -TERM "${APP_PID}"
+      wait "${APP_PID}" || true
+      APP_PID=""
+    ' _ "${APPIMAGE}" "${TEST_RT}" "${TEST_LOG}"
+  pass "Xvfb X11 window, WM_CLASS, _NET_WM_NAME, _NET_WM_ICON pixels, and stale-socket recovery verified"
 elif [[ "${REQUIRE_XVFB:-0}" == "1" ]]; then
   fail "xvfb-run/xprop required but not installed"
 else

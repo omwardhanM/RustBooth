@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             arch: x86_64
           - os: ubuntu-24.04-arm
             arch: aarch64
@@ -27,15 +27,22 @@ jobs:
 
       - name: Install host tools
         run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             podman \
+            uidmap \
+            slirp4netns \
+            fuse-overlayfs \
             desktop-file-utils \
             appstream \
             file \
             binutils \
             xvfb \
             x11-utils \
+            libpipewire-0.3-0 \
+            libwayland-client0 \
+            libxkbcommon0 \
             libxkbcommon-x11-0 \
             libx11-xcb1 \
             libxcursor1 \
