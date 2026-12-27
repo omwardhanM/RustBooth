@@ -204,13 +204,35 @@ if command -v xvfb-run >/dev/null && command -v xprop >/dev/null; then
       TEST_LOG="$3"
       SOCK="${TEST_RT}/io.github.omwardhanm.rustbooth.instance.sock"
       APP_PID=""
-      cleanup() {
+      FOUND_WIN_ID=""
+
+      stop_app() {
         if [[ -n "${APP_PID}" ]]; then
-          kill -TERM "${APP_PID}" 2>/dev/null || true
+          kill -TERM -- "-${APP_PID}" 2>/dev/null || kill -TERM "${APP_PID}" 2>/dev/null || true
+          for _ in $(seq 1 40); do
+            if ! kill -0 "${APP_PID}" 2>/dev/null && ! kill -0 -- "-${APP_PID}" 2>/dev/null; then
+              break
+            fi
+            sleep 0.1
+          done
+          kill -KILL -- "-${APP_PID}" 2>/dev/null || kill -KILL "${APP_PID}" 2>/dev/null || true
           wait "${APP_PID}" 2>/dev/null || true
+          APP_PID=""
         fi
       }
-      trap cleanup EXIT
+      trap stop_app EXIT
+
+      wait_for_window_gone() {
+        local old_win="$1"
+        for _ in $(seq 1 40); do
+          if ! xprop -id "${old_win}" WM_CLASS >/dev/null 2>&1; then
+            return 0
+          fi
+          sleep 0.1
+        done
+        echo "Timed out waiting for previous window ${old_win} to close" >&2
+        return 1
+      }
 
       find_and_verify_window() {
         local win_id="" last_props=""
@@ -224,7 +246,7 @@ if command -v xvfb-run >/dev/null && command -v xprop >/dev/null; then
           candidates="$(xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -oE "0x[0-9a-f]+" || true)"
           if command -v xwininfo >/dev/null; then
             local tree_ids
-            tree_ids="$(xwininfo -root -tree 2>/dev/null | grep -i "rustbooth" | grep -oE "0x[0-9a-f]+" || true)"
+            tree_ids="$(xwininfo -root -tree 2>/dev/null | awk "tolower(\$0) ~ /rustbooth/ && match(\$0, /0x[0-9a-f]+/) { print substr(\$0, RSTART, RLENGTH) }" || true)"
             candidates="${candidates}"$'\''\n'\''"${tree_ids}"
           fi
           for w in $(printf "%s\n" "${candidates}" | awk "NF && !seen[\$0]++"); do
@@ -251,7 +273,7 @@ if command -v xvfb-run >/dev/null && command -v xprop >/dev/null; then
         # Use explicit 32-bit cardinal format: xprop default icon formatter omits large icons.
         local icon_raw icon_dims nonzero
         icon_raw="$(xprop -id "${win_id}" -f _NET_WM_ICON 32c -len 32768 _NET_WM_ICON 2>&1)"
-        icon_dims="$(echo "${icon_raw}" | head -n 1 | grep -oE "[0-9]+, [0-9]+" | head -n 1 || true)"
+        icon_dims="$(sed -n "1s/^[^=]*= *\([0-9][0-9]*, [0-9][0-9]*\).*/\1/p" <<< "${icon_raw}")"
         if [[ -z "${icon_dims}" ]]; then
           echo "Invalid or empty _NET_WM_ICON: $(echo "${icon_raw}" | cut -c1-200)" >&2
           return 1
@@ -268,25 +290,26 @@ if command -v xvfb-run >/dev/null && command -v xprop >/dev/null; then
           echo "_NET_WM_ICON appears blank (nonzero=${nonzero})" >&2
           return 1
         fi
+        FOUND_WIN_ID="${win_id}"
         echo "X11 window ${win_id}: WM_CLASS=(\"rustbooth\",\"rustbooth\"), _NET_WM_NAME=\"RustBooth\", _NET_WM_ICON=${iw}x${ih} (nonzero=${nonzero})"
       }
 
       # First launch: verify window properties, dock icon pixels, and single-instance socket.
-      "${APPIMAGE}" >"${TEST_LOG}" 2>&1 &
+      setsid "${APPIMAGE}" >"${TEST_LOG}" 2>&1 &
       APP_PID=$!
       find_and_verify_window
       [[ -S "${SOCK}" ]] || { echo "Expected single-instance socket missing: ${SOCK}" >&2; exit 1; }
-      kill -TERM "${APP_PID}"
-      wait "${APP_PID}" || true
-      APP_PID=""
+      FIRST_WIN="${FOUND_WIN_ID}"
+      stop_app
+      wait_for_window_gone "${FIRST_WIN}"
 
       # Second launch: verify clean recovery if SIGTERM left a stale socket behind.
-      "${APPIMAGE}" >"${TEST_LOG}" 2>&1 &
+      setsid "${APPIMAGE}" >"${TEST_LOG}" 2>&1 &
       APP_PID=$!
       find_and_verify_window
-      kill -TERM "${APP_PID}"
-      wait "${APP_PID}" || true
-      APP_PID=""
+      sleep 0.2
+      kill -0 "${APP_PID}" 2>/dev/null || { echo "Second launch exited unexpectedly" >&2; cat "${TEST_LOG}" >&2; exit 1; }
+      stop_app
     ' _ "${APPIMAGE}" "${TEST_RT}" "${TEST_LOG}"
   pass "Xvfb X11 window, WM_CLASS, _NET_WM_NAME, _NET_WM_ICON pixels, and stale-socket recovery verified"
 elif [[ "${REQUIRE_XVFB:-0}" == "1" ]]; then
