@@ -2571,7 +2571,7 @@ checksum = "60a357793950651c4ed0f3f52338f53b2f809f32d83a07f72909fa13e4c6c1e3"
 
 [[package]]
 name = "rb-app"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "rb-capture"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "libc",
  "rb-core",
@@ -2608,7 +2608,7 @@ dependencies = [
 
 [[package]]
 name = "rb-core"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "libc",
  "thiserror 2.0.21",
@@ -2616,14 +2616,14 @@ dependencies = [
 
 [[package]]
 name = "rb-fx"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "rb-core",
 ]
 
 [[package]]
 name = "rb-output"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "libc",
  "libspa",
@@ -2634,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "rb-segment"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "rb-core",
  "tracing",

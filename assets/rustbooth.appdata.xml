@@ -32,6 +32,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.0.1" date="2026-12-28">
+      <description>
+        <p>Polished disclosure chevron, active Preview button styling, conditional V4L2 Compatibility status row, and native AppImage release builds.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-27">
       <description>
         <p>Initial release with PipeWire virtual camera, RVM segmentation, Dual Kawase blur, background replacement, and system tray.</p>
