@@ -22,9 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             arch: x86_64
-            max_glibc: "2.35"
+            max_glibc: "2.39"
           - os: ubuntu-24.04-arm
             arch: aarch64
             max_glibc: "2.39"
@@ -61,6 +61,12 @@ jobs:
             libvulkan-dev \
             libwayland-dev \
             libxkbcommon-dev \
+            libxkbcommon-x11-0 \
+            libx11-xcb1 \
+            libxcursor1 \
+            libxi6 \
+            libxrandr2 \
+            libvulkan1 \
             mesa-vulkan-drivers \
             pkg-config \
             xvfb \
@@ -71,7 +77,7 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Cache embedded RVM FP16 model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: crates/rb-segment/models/rvm_mobilenetv3_fp16.onnx
           key: rvm-fp16-6a0d5ce6cc177026
@@ -149,7 +155,7 @@ jobs:
         run: ./scripts/test-appimage.sh "$RUNNER_TEMP/RustBooth-${{ matrix.arch }}.AppImage" "$RUNNER_TEMP/AppDir" "${{ matrix.arch }}"
 
       - name: Upload AppImage artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rustbooth-${{ matrix.arch }}-appimage
           path: |

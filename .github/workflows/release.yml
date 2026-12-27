@@ -36,11 +36,17 @@ jobs:
             binutils \
             xvfb \
             x11-utils \
+            libxkbcommon-x11-0 \
+            libx11-xcb1 \
+            libxcursor1 \
+            libxi6 \
+            libxrandr2 \
+            libvulkan1 \
             mesa-vulkan-drivers \
             curl
 
       - name: Cache embedded RVM FP16 model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: crates/rb-segment/models/rvm_mobilenetv3_fp16.onnx
           key: rvm-fp16-6a0d5ce6cc177026
@@ -53,7 +59,7 @@ jobs:
           REQUIRE_XVFB: "1"
         run: ./packaging/appimage/build-appimage.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.arch }}
           path: |
@@ -66,7 +72,7 @@ jobs:
     needs: build-appimage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: release-*
           merge-multiple: true
