@@ -16,8 +16,11 @@ APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/con
 MAX_GLIBC="${MAX_GLIBC:-2.39}"
 VERSION="$(awk -F'"' '/^version = / { print $2; exit }' "${ROOT_DIR}/Cargo.toml")"
 
-# Prefer project-local cargo/rustup if present without modifying global tooling.
-if [[ -x "${TOOLING_DIR}/cargo/bin/cargo" ]]; then
+# Prefer project-local cargo/rustup/sysroot if present without modifying global tooling.
+if [[ -f "${TOOLING_DIR}/env.sh" ]]; then
+  # shellcheck disable=SC1091
+  source "${TOOLING_DIR}/env.sh"
+elif [[ -x "${TOOLING_DIR}/cargo/bin/cargo" ]]; then
   export CARGO_HOME="${CARGO_HOME:-${TOOLING_DIR}/cargo}"
   export RUSTUP_HOME="${RUSTUP_HOME:-${TOOLING_DIR}/rustup}"
   export PATH="${TOOLING_DIR}/cargo/bin:${PATH}"
@@ -86,5 +89,5 @@ ARCH="${ARCH}" "${APPIMAGETOOL}" --appimage-extract-and-run "${APPDIR}" "${OUT_I
 chmod 755 "${OUT_IMG}"
 (cd "${OUT_DIR}" && sha256sum "$(basename "${OUT_IMG}")" > "$(basename "${OUT_IMG}").sha256")
 
-MAX_GLIBC="${MAX_GLIBC}" "${ROOT_DIR}/scripts/test-appimage.sh" "${OUT_IMG}" "${APPDIR}" "${ARCH}"
+env -u LD_LIBRARY_PATH MAX_GLIBC="${MAX_GLIBC}" "${ROOT_DIR}/scripts/test-appimage.sh" "${OUT_IMG}" "${APPDIR}" "${ARCH}"
 ls -lh "${OUT_IMG}" "${OUT_IMG}.sha256"
