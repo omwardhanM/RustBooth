@@ -59,8 +59,10 @@ pub fn show_titlebar(
             let btn_gap = 6.0;
             let right_edge = rect.right() - 12.0;
             let btn_y = rect.center().y - btn_h * 0.5;
-            let close_rect =
-                Rect::from_min_size(Pos2::new(right_edge - btn_w, btn_y), Vec2::new(btn_w, btn_h));
+            let close_rect = Rect::from_min_size(
+                Pos2::new(right_edge - btn_w, btn_y),
+                Vec2::new(btn_w, btn_h),
+            );
             let max_rect = Rect::from_min_size(
                 Pos2::new(close_rect.left() - btn_gap - btn_w, btn_y),
                 Vec2::new(btn_w, btn_h),
@@ -159,7 +161,13 @@ fn draw_win_button(
         StrokeKind::Inside,
     );
     if !pressed && !matches!(kind, WinButton::Close if hovered) {
-        paint_raised_bevel(painter, draw_rect, 3.0, p.border_top_highlight, p.border_bottom_rim);
+        paint_raised_bevel(
+            painter,
+            draw_rect,
+            3.0,
+            p.border_top_highlight,
+            p.border_bottom_rim,
+        );
     }
 
     let c = draw_rect.center();
@@ -167,7 +175,10 @@ fn draw_win_button(
     match kind {
         WinButton::Minimize => {
             painter.line_segment(
-                [Pos2::new(c.x - 4.5, c.y + 1.5), Pos2::new(c.x + 4.5, c.y + 1.5)],
+                [
+                    Pos2::new(c.x - 4.5, c.y + 1.5),
+                    Pos2::new(c.x + 4.5, c.y + 1.5),
+                ],
                 s,
             );
         }
@@ -184,17 +195,24 @@ fn draw_win_button(
         }
         WinButton::Close => {
             painter.line_segment(
-                [Pos2::new(c.x - 4.0, c.y - 4.0), Pos2::new(c.x + 4.0, c.y + 4.0)],
+                [
+                    Pos2::new(c.x - 4.0, c.y - 4.0),
+                    Pos2::new(c.x + 4.0, c.y + 4.0),
+                ],
                 s,
             );
             painter.line_segment(
-                [Pos2::new(c.x + 4.0, c.y - 4.0), Pos2::new(c.x - 4.0, c.y + 4.0)],
+                [
+                    Pos2::new(c.x + 4.0, c.y - 4.0),
+                    Pos2::new(c.x - 4.0, c.y + 4.0),
+                ],
                 s,
             );
         }
     }
 
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Handles `5px` outer edge/corner resize hitzones when unmaximized.
@@ -214,14 +232,38 @@ pub fn handle_resize_edges(ctx: &egui::Context, maximized: bool) {
     let bottom = rect.bottom() - p.y <= RESIZE_MARGIN;
 
     let (dir, cursor) = match (left, right, top, bottom) {
-        (true, _, true, _) => (Some(ResizeDirection::NorthWest), egui::CursorIcon::ResizeNwSe),
-        (_, true, true, _) => (Some(ResizeDirection::NorthEast), egui::CursorIcon::ResizeNeSw),
-        (true, _, _, true) => (Some(ResizeDirection::SouthWest), egui::CursorIcon::ResizeNeSw),
-        (_, true, _, true) => (Some(ResizeDirection::SouthEast), egui::CursorIcon::ResizeNwSe),
-        (true, _, _, _) => (Some(ResizeDirection::West), egui::CursorIcon::ResizeHorizontal),
-        (_, true, _, _) => (Some(ResizeDirection::East), egui::CursorIcon::ResizeHorizontal),
-        (_, _, true, _) => (Some(ResizeDirection::North), egui::CursorIcon::ResizeVertical),
-        (_, _, _, true) => (Some(ResizeDirection::South), egui::CursorIcon::ResizeVertical),
+        (true, _, true, _) => (
+            Some(ResizeDirection::NorthWest),
+            egui::CursorIcon::ResizeNwSe,
+        ),
+        (_, true, true, _) => (
+            Some(ResizeDirection::NorthEast),
+            egui::CursorIcon::ResizeNeSw,
+        ),
+        (true, _, _, true) => (
+            Some(ResizeDirection::SouthWest),
+            egui::CursorIcon::ResizeNeSw,
+        ),
+        (_, true, _, true) => (
+            Some(ResizeDirection::SouthEast),
+            egui::CursorIcon::ResizeNwSe,
+        ),
+        (true, _, _, _) => (
+            Some(ResizeDirection::West),
+            egui::CursorIcon::ResizeHorizontal,
+        ),
+        (_, true, _, _) => (
+            Some(ResizeDirection::East),
+            egui::CursorIcon::ResizeHorizontal,
+        ),
+        (_, _, true, _) => (
+            Some(ResizeDirection::North),
+            egui::CursorIcon::ResizeVertical,
+        ),
+        (_, _, _, true) => (
+            Some(ResizeDirection::South),
+            egui::CursorIcon::ResizeVertical,
+        ),
         _ => (None, egui::CursorIcon::Default),
     };
 

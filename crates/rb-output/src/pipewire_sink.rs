@@ -414,7 +414,8 @@ unsafe fn fill_buffer(data: &mut StreamStateData, buf: *mut pw::sys::pw_buffer) 
 
     let stride = neg.stride as usize;
     let frame_bytes = stride.saturating_mul(neg.height as usize);
-    let datas = std::slice::from_raw_parts_mut((*sbuf).datas as *mut Data, (*sbuf).n_datas as usize);
+    let datas =
+        std::slice::from_raw_parts_mut((*sbuf).datas as *mut Data, (*sbuf).n_datas as usize);
     let Some(plane) = datas[0].data() else {
         if !raw_chunk.is_null() {
             (*raw_chunk).size = 0;

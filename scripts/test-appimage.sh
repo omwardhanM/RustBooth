@@ -141,6 +141,9 @@ if [[ "${SKIP_PERF:-0}" != "1" ]]; then
   pass "Cold-start latency budget passed (${AVG_MS} ms <= ${MAX_COLDSTART_MS} ms)"
 fi
 
+# Export APPIMAGE_EXTRACT_AND_RUN=1 so CI runners without libfuse2/FUSE work cleanly.
+export APPIMAGE_EXTRACT_AND_RUN=1
+
 # 6. CLI contract tests (executed from /tmp to catch cwd assumptions)
 EXPECTED_VER="$(awk -F'"' '/^version = / { print $2; exit }' "$(dirname "${APPDIR}")/../../Cargo.toml" 2>/dev/null || true)"
 for flag in --version -V -v; do
@@ -180,33 +183,42 @@ if command -v xvfb-run >/dev/null && command -v xprop >/dev/null; then
   TEST_RT="$(mktemp -d)"
   TEST_CFG="$(mktemp -d)"
   TEST_LOG="$(mktemp)"
-  XDG_RUNTIME_DIR="${TEST_RT}" XDG_CONFIG_HOME="${TEST_CFG}" LIBGL_ALWAYS_SOFTWARE=1 \
+  XDG_RUNTIME_DIR="${TEST_RT}" XDG_CONFIG_HOME="${TEST_CFG}" \
+    LIBGL_ALWAYS_SOFTWARE=1 WINIT_UNIX_BACKEND=x11 APPIMAGE_EXTRACT_AND_RUN=1 \
     xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
       set -euo pipefail
+      APP_PID=""
+      cleanup() {
+        if [[ -n "${APP_PID}" ]]; then
+          kill -TERM "${APP_PID}" 2>/dev/null || true
+          wait "${APP_PID}" 2>/dev/null || true
+        fi
+      }
+      trap cleanup EXIT
       "'"${APPIMAGE}"'" >"'"${TEST_LOG}"'" 2>&1 &
       APP_PID=$!
-      trap "kill -TERM ${APP_PID} 2>/dev/null || true; wait ${APP_PID} 2>/dev/null || true" EXIT
 
       WIN_ID=""
-      for _ in $(seq 1 40); do
+      for _ in $(seq 1 60); do
         if ! kill -0 "${APP_PID}" 2>/dev/null; then
           cat "'"${TEST_LOG}"'" >&2
           exit 1
         fi
         WIN_ID="$(xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -oE "0x[0-9a-f]+" | head -n 1 || true)"
+        if [[ -z "${WIN_ID}" ]] && command -v xwininfo >/dev/null; then
+          WIN_ID="$(xwininfo -root -tree 2>/dev/null | grep -i "rustbooth" | head -n 1 | grep -oE "0x[0-9a-f]+" || true)"
+        fi
         [[ -n "${WIN_ID}" ]] && break
         sleep 0.25
       done
-      if [[ -z "${WIN_ID}" ]]; then
-        # Fallback scan for top-level window matching WM_CLASS without a window manager.
-        WIN_ID="$(xprop -root 2>/dev/null >/dev/null; xwininfo -root -tree 2>/dev/null | grep -i "rustbooth" | head -n 1 | grep -oE "0x[0-9a-f]+" || true)"
-      fi
       [[ -n "${WIN_ID}" ]] || { echo "No mapped X11 window found" >&2; cat "'"${TEST_LOG}"'" >&2; exit 1; }
       PROPS="$(xprop -id "${WIN_ID}" WM_CLASS _NET_WM_NAME _NET_WM_ICON 2>&1)"
+      echo "${PROPS}"
       echo "${PROPS}" | grep -q "WM_CLASS(STRING) = \"rustbooth\", \"rustbooth\"" || { echo "Bad WM_CLASS: ${PROPS}" >&2; exit 1; }
       echo "${PROPS}" | grep -qi "_NET_WM_ICON" || { echo "Missing _NET_WM_ICON" >&2; exit 1; }
       kill -TERM "${APP_PID}"
       wait "${APP_PID}" || true
+      APP_PID=""
     '
   SOCK="${TEST_RT}/io.github.omwardhanm.rustbooth.instance.sock"
   [[ ! -e "${SOCK}" ]] || warn "Instance socket left behind after SIGTERM: ${SOCK}"

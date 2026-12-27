@@ -112,7 +112,8 @@ impl SegmentWorker {
         if let Ok(mut c) = lock.lock() {
             if c.enabled != enabled {
                 c.enabled = enabled;
-                self.needs_frames.store(c.active && enabled, Ordering::Release);
+                self.needs_frames
+                    .store(c.active && enabled, Ordering::Release);
                 if !enabled {
                     if let Ok(mut m) = self.latest_mask.write() {
                         *m = None;
@@ -128,7 +129,8 @@ impl SegmentWorker {
         if let Ok(mut c) = lock.lock() {
             if c.active != active {
                 c.active = active;
-                self.needs_frames.store(active && c.enabled, Ordering::Release);
+                self.needs_frames
+                    .store(active && c.enabled, Ordering::Release);
                 if !active {
                     c.reset_seq = c.reset_seq.wrapping_add(1);
                     if let Ok(mut m) = self.latest_mask.write() {
@@ -323,7 +325,12 @@ fn worker_loop(
         };
         let t_inf = Instant::now();
         let rect = r.with_input_buf(|buf| {
-            pre.fill_nchw_f32(&frame.data, frame.width as usize, frame.height as usize, buf)
+            pre.fill_nchw_f32(
+                &frame.data,
+                frame.width as usize,
+                frame.height as usize,
+                buf,
+            )
         });
         if last_rect != Some(rect) {
             if last_rect.is_some() {
@@ -446,7 +453,9 @@ mod tests {
             .expect("embedded RVM FP16 inference must succeed");
         assert_eq!((mw, mh), (RVM_INPUT_W as u32, RVM_INPUT_H as u32));
         assert_eq!(mask.len(), RVM_INPUT_W * RVM_INPUT_H);
-        assert!(mask.iter().all(|&v| v.is_finite() && (0.0..=1.0).contains(&v)));
+        assert!(mask
+            .iter()
+            .all(|&v| v.is_finite() && (0.0..=1.0).contains(&v)));
     }
 
     #[test]

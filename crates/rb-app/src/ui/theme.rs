@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, Visuals};
+use eframe::egui::{
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, Visuals,
+};
 
 const BOLD_FAMILY: &str = "bold";
 
@@ -356,7 +358,10 @@ fn config_path() -> Option<PathBuf> {
 
 /// Checks for a sibling `ui.conf` beside `$APPIMAGE` or the binary (portable mode)
 /// before falling back to `$XDG_CONFIG_HOME/rustbooth/ui.conf`.
-fn resolve_config_path_from(appimage_path: Option<&Path>, exe_path: Option<&Path>) -> Option<PathBuf> {
+fn resolve_config_path_from(
+    appimage_path: Option<&Path>,
+    exe_path: Option<&Path>,
+) -> Option<PathBuf> {
     for candidate in [
         appimage_path.and_then(Path::parent),
         exe_path.and_then(Path::parent),

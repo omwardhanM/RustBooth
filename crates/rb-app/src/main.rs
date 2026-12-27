@@ -34,7 +34,7 @@ struct CliArgs {
     bg_image: Option<PathBuf>,
 }
 
-fn next_value<'a, I: Iterator<Item = String>>(args: &mut I, flag: &'a str) -> Result<String> {
+fn next_value<I: Iterator<Item = String>>(args: &mut I, flag: &str) -> Result<String> {
     let val = args
         .next()
         .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))?;
@@ -228,7 +228,8 @@ fn main() -> Result<()> {
         } else {
             icon.data.clone()
         };
-        let (w, h) = if icon.width as usize > win_icon_size || icon.height as usize > win_icon_size {
+        let (w, h) = if icon.width as usize > win_icon_size || icon.height as usize > win_icon_size
+        {
             (win_icon_size as u32, win_icon_size as u32)
         } else {
             (icon.width, icon.height)
@@ -328,11 +329,7 @@ fn set_x11_wm_class(cc: &eframe::CreationContext<'_>, instance: &str, class: &st
     let _ = conn.flush();
 }
 
-fn run_smoke_test(
-    device: Option<&str>,
-    initial_fx: FxSettings,
-    initial_seg: bool,
-) -> Result<()> {
+fn run_smoke_test(device: Option<&str>, initial_fx: FxSettings, initial_seg: bool) -> Result<()> {
     let mut engine = Engine::new(device, initial_fx, initial_seg);
     let ok = engine.start_outputs_only(VideoMode::HD_720P30);
     std::thread::sleep(Duration::from_millis(500));

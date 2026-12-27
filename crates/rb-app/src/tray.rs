@@ -375,7 +375,7 @@ fn paint_status_badge(rgba: &mut [u8], w: usize, h: usize, dot_rgb: [u8; 3]) {
 /// Converts `RGBA8` bytes to network-byte-order `ARGB32` expected by StatusNotifierItem.
 fn rgba_to_argb32(rgba: &[u8]) -> Vec<u8> {
     let mut argb = Vec::with_capacity(rgba.len());
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         argb.extend_from_slice(&[px[3], px[0], px[1], px[2]]);
     }
     argb
@@ -388,7 +388,10 @@ mod tests {
     #[test]
     fn converts_rgba_to_argb32_network_order() {
         let rgba = [10u8, 20, 30, 255, 0, 128, 255, 128];
-        assert_eq!(rgba_to_argb32(&rgba), vec![255, 10, 20, 30, 128, 0, 128, 255]);
+        assert_eq!(
+            rgba_to_argb32(&rgba),
+            vec![255, 10, 20, 30, 128, 0, 128, 255]
+        );
     }
 
     #[test]

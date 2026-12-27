@@ -147,9 +147,18 @@ impl BackgroundBlur {
             for (dst, &(fx0, fx1)) in drow.iter_mut().zip(self.base_fx_lut.iter()) {
                 let i0 = fx0 * 4;
                 let i1 = fx1 * 4;
-                let r = (frow0[i0] as f32 + frow0[i1] as f32 + frow1[i0] as f32 + frow1[i1] as f32) * 0.25;
-                let g = (frow0[i0 + 1] as f32 + frow0[i1 + 1] as f32 + frow1[i0 + 1] as f32 + frow1[i1 + 1] as f32) * 0.25;
-                let b = (frow0[i0 + 2] as f32 + frow0[i1 + 2] as f32 + frow1[i0 + 2] as f32 + frow1[i1 + 2] as f32) * 0.25;
+                let r = (frow0[i0] as f32 + frow0[i1] as f32 + frow1[i0] as f32 + frow1[i1] as f32)
+                    * 0.25;
+                let g = (frow0[i0 + 1] as f32
+                    + frow0[i1 + 1] as f32
+                    + frow1[i0 + 1] as f32
+                    + frow1[i1 + 1] as f32)
+                    * 0.25;
+                let b = (frow0[i0 + 2] as f32
+                    + frow0[i1 + 2] as f32
+                    + frow1[i0 + 2] as f32
+                    + frow1[i1 + 2] as f32)
+                    * 0.25;
                 *dst = [r, g, b, 1.0];
             }
         }
@@ -168,7 +177,12 @@ impl BackgroundBlur {
             let brow1 = &level0.data[by1 * bw..(by1 + 1) * bw];
             let drow = &mut rgba[y * row_bytes..(y + 1) * row_bytes];
 
-            for (px, &(bx0, bx1, bfx)) in drow.chunks_exact_mut(4).zip(self.bg_x_lut.iter()) {
+            for (px, &(bx0, bx1, bfx)) in drow
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(self.bg_x_lut.iter())
+            {
                 let Some((br_u8, bg_u8, bb_u8)) =
                     sample_bg_u8(brow0, brow1, bx0, bx1, bfx, bfy, inv_bfy)
                 else {
@@ -276,7 +290,9 @@ impl BackgroundBlur {
                 let drow = &mut rgba[y * row_bytes..(y + 1) * row_bytes];
 
                 for ((px, &m), &(bx0, bx1, bfx)) in drow
-                    .chunks_exact_mut(4)
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
                     .zip(mrow.iter())
                     .zip(self.bg_x_lut.iter())
                 {
@@ -308,7 +324,9 @@ impl BackgroundBlur {
                 let drow = &mut rgba[y * row_bytes..(y + 1) * row_bytes];
 
                 for ((px, &m), &(bx0, bx1, bfx)) in drow
-                    .chunks_exact_mut(4)
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
                     .zip(mrow.iter())
                     .zip(self.bg_x_lut.iter())
                 {
@@ -338,7 +356,7 @@ fn compute_blur_schedule(strength: f32, avail_levels: usize) -> (usize, f32, f32
     } else {
         let full = (depth.floor() as usize).min(avail_levels - 1);
         let frac = (depth - full as f32).clamp(0.0, 1.0);
-        if frac > 0.001 && full + 1 <= avail_levels {
+        if frac > 0.001 && full < avail_levels {
             (full + 1, frac, 1.0)
         } else {
             (full, 1.0, 1.0)
@@ -528,6 +546,7 @@ fn kawase_up(src: &Level, dst: &mut Level, mix: f32) {
 }
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn bilinear4(
     p00: [f32; 4],
     p01: [f32; 4],
@@ -556,8 +575,16 @@ mod tests {
         if n == 0 {
             return 0.0;
         }
-        let mean: f32 = rgba.chunks_exact(4).map(|p| p[0] as f32).sum::<f32>() / n as f32;
-        rgba.chunks_exact(4)
+        let mean: f32 = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[0] as f32)
+            .sum::<f32>()
+            / n as f32;
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| {
                 let d = p[0] as f32 - mean;
                 d * d
@@ -618,7 +645,11 @@ mod tests {
         let mut orig = vec![0u8; w * h * 4];
         for y in 0..h {
             for x in 0..w {
-                let v = if ((x / 4) + (y / 4)) % 2 == 0 { 240 } else { 20 };
+                let v = if ((x / 4) + (y / 4)) % 2 == 0 {
+                    240
+                } else {
+                    20
+                };
                 let idx = (y * w + x) * 4;
                 orig[idx..idx + 4].copy_from_slice(&[v, v, v, 255]);
             }
@@ -636,7 +667,10 @@ mod tests {
             blur.apply_in_place(&mut f, w, h, &lut, s);
             vars.push(luma_variance(&f));
         }
-        assert!(vars[0] > vars[1] && vars[1] > vars[2] && vars[2] > vars[3], "vars={vars:?}");
+        assert!(
+            vars[0] > vars[1] && vars[1] > vars[2] && vars[2] > vars[3],
+            "vars={vars:?}"
+        );
     }
 
     #[test]

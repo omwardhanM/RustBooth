@@ -50,7 +50,9 @@ mod tests {
     fn rejects_truncated_frame_without_panic() {
         let dec = MjpgDecoder::new();
         let mut out = Vec::new();
-        assert!(dec.decode_into(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00], &mut out).is_err());
+        assert!(dec
+            .decode_into(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00], &mut out)
+            .is_err());
     }
 
     #[test]

@@ -258,8 +258,15 @@ impl RustBoothApp {
         self.thumbs_loaded = true;
         for (i, &preset) in BgPreset::ALL.iter().enumerate() {
             if let Ok(img) = load_preset_image(preset, 0) {
-                let small = downsample_rgba(&img.data, img.width as usize, img.height as usize, THUMB_W, THUMB_H);
-                let color_img = egui::ColorImage::from_rgba_unmultiplied([THUMB_W, THUMB_H], &small);
+                let small = downsample_rgba(
+                    &img.data,
+                    img.width as usize,
+                    img.height as usize,
+                    THUMB_W,
+                    THUMB_H,
+                );
+                let color_img =
+                    egui::ColorImage::from_rgba_unmultiplied([THUMB_W, THUMB_H], &small);
                 self.preset_thumbs[i] = Some(ctx.load_texture(
                     format!("bg_thumb_{}", preset.label()),
                     color_img,
@@ -378,11 +385,8 @@ impl RustBoothApp {
         match &mut self.preview_tex {
             Some(tex) => tex.set(img, egui::TextureOptions::LINEAR),
             None => {
-                self.preview_tex = Some(ctx.load_texture(
-                    "rustbooth_preview",
-                    img,
-                    egui::TextureOptions::LINEAR,
-                ));
+                self.preview_tex =
+                    Some(ctx.load_texture("rustbooth_preview", img, egui::TextureOptions::LINEAR));
             }
         }
     }
@@ -617,7 +621,13 @@ impl RustBoothApp {
         });
     }
 
-    fn render_background_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette, drag_hovering: bool) {
+    fn render_background_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        p: &Palette,
+        drag_hovering: bool,
+    ) {
         let mut fx = self.engine.fx_settings();
         let mut selected_mode = fx.bg_mode;
 
@@ -675,7 +685,11 @@ impl RustBoothApp {
                         });
                     });
                     ui.add_space(2.0);
-                    helper_text(ui, p, "Softly blurs your surroundings while keeping you in focus.");
+                    helper_text(
+                        ui,
+                        p,
+                        "Softly blurs your surroundings while keeping you in focus.",
+                    );
                     ui.add_space(10.0);
                     if tactile_slider_pct(ui, p, &mut pct) {
                         fx.blur_strength = ((pct as u32 * 255 + 50) / 100) as u8;
@@ -722,19 +736,22 @@ impl RustBoothApp {
                                     .font(sans_font(13.5))
                                     .color(p.text_secondary),
                             );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.color_edit_button_srgb(&mut fx.bg_color).changed() {
-                                    self.engine.set_fx_settings(fx);
-                                }
-                                static_tag(
-                                    ui,
-                                    p,
-                                    &format!(
-                                        "#{:02X}{:02X}{:02X}",
-                                        fx.bg_color[0], fx.bg_color[1], fx.bg_color[2]
-                                    ),
-                                );
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.color_edit_button_srgb(&mut fx.bg_color).changed() {
+                                        self.engine.set_fx_settings(fx);
+                                    }
+                                    static_tag(
+                                        ui,
+                                        p,
+                                        &format!(
+                                            "#{:02X}{:02X}{:02X}",
+                                            fx.bg_color[0], fx.bg_color[1], fx.bg_color[2]
+                                        ),
+                                    );
+                                },
+                            );
                         });
                     });
                 });
@@ -750,9 +767,12 @@ impl RustBoothApp {
                         card_heading(ui, p, "Backdrop Images");
                         if let Some(label) = &active_label {
                             let short = truncate_label(label, 18);
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                static_tag(ui, p, &short);
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    static_tag(ui, p, &short);
+                                },
+                            );
                         }
                     });
                     ui.add_space(2.0);
@@ -796,24 +816,27 @@ impl RustBoothApp {
                                     .font(sans_font(13.5))
                                     .color(p.text_secondary),
                             );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                static_tag(ui, p, &format!("{blur_pct}%"));
-                                if blur_pct != 0
-                                    && chiseled_button(
-                                        ui,
-                                        p,
-                                        "Reset",
-                                        ButtonVariant::Secondary,
-                                        ButtonSize::Compact,
-                                        true,
-                                    )
-                                    .clicked()
-                                {
-                                    blur_pct = 0;
-                                    fx.bg_image_blur = 0;
-                                    self.engine.set_fx_settings(fx);
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    static_tag(ui, p, &format!("{blur_pct}%"));
+                                    if blur_pct != 0
+                                        && chiseled_button(
+                                            ui,
+                                            p,
+                                            "Reset",
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Compact,
+                                            true,
+                                        )
+                                        .clicked()
+                                    {
+                                        blur_pct = 0;
+                                        fx.bg_image_blur = 0;
+                                        self.engine.set_fx_settings(fx);
+                                    }
+                                },
+                            );
                         });
                         ui.add_space(4.0);
                         if tactile_slider_pct(ui, p, &mut blur_pct) {
@@ -867,9 +890,11 @@ impl RustBoothApp {
                 .unwrap_or_else(|| "No camera found".into());
 
             ui.horizontal(|ui| {
-                let refresh_galley = ui
-                    .painter()
-                    .layout_no_wrap("Refresh".to_owned(), sans_font(13.5), p.text_primary);
+                let refresh_galley = ui.painter().layout_no_wrap(
+                    "Refresh".to_owned(),
+                    sans_font(13.5),
+                    p.text_primary,
+                );
                 let refresh_w = (refresh_galley.size().x + 26.0).ceil();
                 let combo_w = (ui.available_width() - refresh_w - 8.0).max(120.0);
                 ui.add_enabled_ui(!running, |ui| {
@@ -911,7 +936,11 @@ impl RustBoothApp {
         surface_card(ui, p, |ui| {
             card_heading(ui, p, "Framing");
             ui.add_space(2.0);
-            helper_text(ui, p, "Orientation applied to both preview and virtual camera output.");
+            helper_text(
+                ui,
+                p,
+                "Orientation applied to both preview and virtual camera output.",
+            );
             ui.add_space(10.0);
 
             let mut fx_changed = false;
@@ -972,14 +1001,7 @@ impl RustBoothApp {
             ui.add_space(10.0);
 
             let mut prefs_changed = false;
-            if toggle_switch(
-                ui,
-                p,
-                &mut self.prefs.system_tray,
-                "System tray icon",
-                true,
-            )
-            .changed()
+            if toggle_switch(ui, p, &mut self.prefs.system_tray, "System tray icon", true).changed()
             {
                 prefs_changed = true;
                 if self.prefs.system_tray {
@@ -1301,7 +1323,10 @@ impl RustBoothApp {
                 )
                 .sense(egui::Sense::click()),
             );
-            if toggle.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if toggle
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
                 self.show_notices = !self.show_notices;
             }
             if self.show_notices {
@@ -1436,8 +1461,7 @@ impl eframe::App for RustBoothApp {
                                 Tab::Background | Tab::Camera => {
                                     if avail_w >= TWO_COL_MIN_WIDTH {
                                         let gap = 14.0;
-                                        let right_w =
-                                            (avail_w * 0.37).clamp(320.0, 420.0).floor();
+                                        let right_w = (avail_w * 0.37).clamp(320.0, 420.0).floor();
                                         let left_w = (avail_w - right_w - gap).max(380.0);
                                         let max_well_h = (body_h - 68.0).max(200.0);
 
@@ -1645,7 +1669,11 @@ fn parse_pasted_image_paths(raw: &str) -> Vec<PathBuf> {
             let unquoted = trimmed
                 .strip_prefix('"')
                 .and_then(|s| s.strip_suffix('"'))
-                .or_else(|| trimmed.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                .or_else(|| {
+                    trimmed
+                        .strip_prefix('\'')
+                        .and_then(|s| s.strip_suffix('\''))
+                })
                 .unwrap_or(trimmed);
             PathBuf::from(unquoted)
         };
@@ -1653,7 +1681,12 @@ fn parse_pasted_image_paths(raw: &str) -> Vec<PathBuf> {
         let is_image = candidate
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"));
+            .is_some_and(|e| {
+                matches!(
+                    e.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp"
+                )
+            });
         if is_image && candidate.is_file() && seen.insert(candidate.clone()) {
             out.push(candidate);
         }
@@ -1669,18 +1702,16 @@ fn active_effect_label(fx: &FxSettings, bg_label: Option<&str>) -> String {
             let pct = ((fx.blur_strength as u32 * 100 + 127) / 255) as u8;
             format!("Blur {pct}%")
         }
-        BgMode::Color => {
-            SOLID_COLOR_PRESETS
-                .iter()
-                .find(|&&(_, rgb)| rgb == fx.bg_color)
-                .map(|&(name, _)| name.to_string())
-                .unwrap_or_else(|| {
-                    format!(
-                        "#{:02X}{:02X}{:02X}",
-                        fx.bg_color[0], fx.bg_color[1], fx.bg_color[2]
-                    )
-                })
-        }
+        BgMode::Color => SOLID_COLOR_PRESETS
+            .iter()
+            .find(|&&(_, rgb)| rgb == fx.bg_color)
+            .map(|&(name, _)| name.to_string())
+            .unwrap_or_else(|| {
+                format!(
+                    "#{:02X}{:02X}{:02X}",
+                    fx.bg_color[0], fx.bg_color[1], fx.bg_color[2]
+                )
+            }),
         BgMode::Image => {
             let name = truncate_label(bg_label.unwrap_or("Image"), 18);
             if fx.bg_image_blur > 0 {
@@ -1873,11 +1904,21 @@ mod tests {
     #[test]
     fn friendly_status_maps_cleanly() {
         assert_eq!(
-            friendly_pipewire_status(false, &SinkState::Streaming { detail: "720p".into() }),
+            friendly_pipewire_status(
+                false,
+                &SinkState::Streaming {
+                    detail: "720p".into()
+                }
+            ),
             ("Stopped", BadgeTone::Neutral)
         );
         assert_eq!(
-            friendly_pipewire_status(true, &SinkState::Streaming { detail: "720p".into() }),
+            friendly_pipewire_status(
+                true,
+                &SinkState::Streaming {
+                    detail: "720p".into()
+                }
+            ),
             ("In use", BadgeTone::Success)
         );
         assert_eq!(
@@ -1889,11 +1930,19 @@ mod tests {
             ("Not installed", BadgeTone::Neutral)
         );
         assert_eq!(
-            friendly_loopback_status(&SinkState::Streaming { detail: "YUY2".into() }),
+            friendly_loopback_status(&SinkState::Streaming {
+                detail: "YUY2".into()
+            }),
             ("Active", BadgeTone::Success)
         );
-        assert_eq!(friendly_cutout_status(BgMode::None, "Running"), ("Off", BadgeTone::Neutral));
-        assert_eq!(friendly_cutout_status(BgMode::Blur, "Running"), ("Active", BadgeTone::Success));
+        assert_eq!(
+            friendly_cutout_status(BgMode::None, "Running"),
+            ("Off", BadgeTone::Neutral)
+        );
+        assert_eq!(
+            friendly_cutout_status(BgMode::Blur, "Running"),
+            ("Active", BadgeTone::Success)
+        );
     }
 
     #[test]

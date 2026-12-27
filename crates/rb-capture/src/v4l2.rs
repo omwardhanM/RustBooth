@@ -236,10 +236,7 @@ fn probe_best_fps(file: &File, pixel_format: u32, width: u32, height: u32) -> (u
             continue;
         }
         let fps = iv.discrete.denominator as f32 / iv.discrete.numerator as f32;
-        if fps <= 30.5 && fps > best_fps {
-            best_fps = fps;
-            best = Some((iv.discrete.denominator, iv.discrete.numerator));
-        } else if best.is_none() && fps > best_fps {
+        if (fps <= 30.5 || best.is_none()) && fps > best_fps {
             best_fps = fps;
             best = Some((iv.discrete.denominator, iv.discrete.numerator));
         }
@@ -483,7 +480,11 @@ impl V4l2Camera {
 
     /// Waits up to `timeout_ms` for the next frame and decodes it as `Rgba8` into `out`.
     /// Returns `Ok(false)` on poll timeout or dropped corrupt MJPEG frame.
-    pub fn next_frame_timeout(&mut self, out: &mut Frame, timeout_ms: i32) -> Result<bool, CoreError> {
+    pub fn next_frame_timeout(
+        &mut self,
+        out: &mut Frame,
+        timeout_ms: i32,
+    ) -> Result<bool, CoreError> {
         let mut pfd = libc::pollfd {
             fd: self.file.as_raw_fd(),
             events: libc::POLLIN,
@@ -613,7 +614,10 @@ mod tests {
         };
         let smooth_vga = VideoMode::VGA_480P30;
         assert_eq!(
-            select_best_mode(&[(slow_hd, PixelFormat::Yuy2), (smooth_vga, PixelFormat::Yuy2)]),
+            select_best_mode(&[
+                (slow_hd, PixelFormat::Yuy2),
+                (smooth_vga, PixelFormat::Yuy2)
+            ]),
             (smooth_vga, PixelFormat::Yuy2)
         );
     }

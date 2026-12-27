@@ -103,24 +103,15 @@ impl MaskRefiner {
 
         let lw = frame_w.div_ceil(GF_SUBSAMPLE).max(2);
         let lh = frame_h.div_ceil(GF_SUBSAMPLE).max(2);
-        let key = (mask_seq, frame_w, frame_h, mask_w, mask_h, cx, cy, eff_cw, eff_ch);
+        let key = (
+            mask_seq, frame_w, frame_h, mask_w, mask_h, cx, cy, eff_cw, eff_ch,
+        );
         let needs_coef =
             mask_seq == 0 || self.coef_key != key || self.low_w != lw || self.low_h != lh;
 
         if needs_coef {
             self.recompute_coefficients(
-                rgba,
-                frame_w,
-                frame_h,
-                mask,
-                mask_w,
-                mask_h,
-                cx,
-                cy,
-                eff_cw,
-                eff_ch,
-                lw,
-                lh,
+                rgba, frame_w, frame_h, mask, mask_w, mask_h, cx, cy, eff_cw, eff_ch, lw, lh,
             );
             self.coef_key = key;
         }
@@ -198,9 +189,8 @@ impl MaskRefiner {
                     let row = &rgba[yy * row_bytes..];
                     for xx in x0..x1 {
                         let p = xx * 4;
-                        acc += 77 * row[p] as u32
-                            + 150 * row[p + 1] as u32
-                            + 29 * row[p + 2] as u32;
+                        acc +=
+                            77 * row[p] as u32 + 150 * row[p + 1] as u32 + 29 * row[p + 2] as u32;
                     }
                 }
                 let cnt = ((y1 - y0) * (x1 - x0)).max(1) as f32;
@@ -209,18 +199,50 @@ impl MaskRefiner {
         }
 
         let r = (lw.min(lh) / 96).max(1);
-        box_f32(&self.i_low, &mut self.mean_i, &mut self.box_tmp, &mut self.box_prefix, lw, lh, r);
-        box_f32(&self.p_low, &mut self.mean_p, &mut self.box_tmp, &mut self.box_prefix, lw, lh, r);
+        box_f32(
+            &self.i_low,
+            &mut self.mean_i,
+            &mut self.box_tmp,
+            &mut self.box_prefix,
+            lw,
+            lh,
+            r,
+        );
+        box_f32(
+            &self.p_low,
+            &mut self.mean_p,
+            &mut self.box_tmp,
+            &mut self.box_prefix,
+            lw,
+            lh,
+            r,
+        );
 
         for i in 0..n {
             self.prod[i] = self.i_low[i] * self.i_low[i];
         }
-        box_f32(&self.prod, &mut self.corr_i, &mut self.box_tmp, &mut self.box_prefix, lw, lh, r);
+        box_f32(
+            &self.prod,
+            &mut self.corr_i,
+            &mut self.box_tmp,
+            &mut self.box_prefix,
+            lw,
+            lh,
+            r,
+        );
 
         for i in 0..n {
             self.prod[i] = self.i_low[i] * self.p_low[i];
         }
-        box_f32(&self.prod, &mut self.corr_ip, &mut self.box_tmp, &mut self.box_prefix, lw, lh, r);
+        box_f32(
+            &self.prod,
+            &mut self.corr_ip,
+            &mut self.box_tmp,
+            &mut self.box_prefix,
+            lw,
+            lh,
+            r,
+        );
 
         // Pre-fold smoothstep band and `1 / 65280` luma scale before the linear box pass,
         // eliminating ~2.76M float ops/frame in `apply_live_luma` at 1280x720.
@@ -236,8 +258,24 @@ impl MaskRefiner {
             self.b_tmp[i] = (b - lo_edge) * inv_band;
         }
 
-        box_f32(&self.a_tmp, &mut self.a_low, &mut self.box_tmp, &mut self.box_prefix, lw, lh, r);
-        box_f32(&self.b_tmp, &mut self.b_low, &mut self.box_tmp, &mut self.box_prefix, lw, lh, r);
+        box_f32(
+            &self.a_tmp,
+            &mut self.a_low,
+            &mut self.box_tmp,
+            &mut self.box_prefix,
+            lw,
+            lh,
+            r,
+        );
+        box_f32(
+            &self.b_tmp,
+            &mut self.b_low,
+            &mut self.box_tmp,
+            &mut self.box_prefix,
+            lw,
+            lh,
+            r,
+        );
         for (dst, (&a, &b)) in self
             .ab_low
             .iter_mut()
@@ -260,7 +298,7 @@ impl MaskRefiner {
 
             for ((out, px), &(x0, x1, fx)) in drow
                 .iter_mut()
-                .zip(srow.chunks_exact(4))
+                .zip(srow.as_chunks::<4>().0.iter())
                 .zip(self.up_x_lut.iter())
             {
                 let ab00 = row0[x0];
@@ -399,7 +437,10 @@ mod tests {
         let lut = refiner.refine(&rgba, w, h, &mask, w, h, (0, 0, w, h), 1);
         assert_eq!(lut[16 * w + 4], 0, "far background must be 0");
         assert_eq!(lut[16 * w + 60], 255, "far foreground must be 255");
-        assert!(lut[16 * w + 30] < lut[16 * w + 33], "edge must transition sharply across x=32");
+        assert!(
+            lut[16 * w + 30] < lut[16 * w + 33],
+            "edge must transition sharply across x=32"
+        );
     }
 
     #[test]

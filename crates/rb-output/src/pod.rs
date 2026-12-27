@@ -264,7 +264,7 @@ mod tests {
         let pod = Pod::from_bytes(&blob).expect("valid buffers pod");
         let mut iter = unsafe {
             pw::spa::sys::spa_pod_prop_first(
-                pod.as_raw_ptr() as *const pw::spa::sys::spa_pod_object_body,
+                pod.as_raw_ptr() as *const pw::spa::sys::spa_pod_object_body
             )
         };
         let obj = pod.as_raw_ptr() as *const pw::spa::sys::spa_pod_object;

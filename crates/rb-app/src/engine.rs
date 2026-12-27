@@ -8,7 +8,9 @@ use rb_capture::{
     enumerate_cameras, pick_default_camera_idx, select_best_mode, CaptureWorker, OutputTarget,
 };
 use rb_core::{triple_buffer, CameraInfo, Frame, OutputStatus, TripleConsumer, VideoMode};
-use rb_fx::{BgImage, BgMode, FxPipeline, FxSettings, SegViewMode, SharedBgImage, SharedFxSettings};
+use rb_fx::{
+    BgImage, BgMode, FxPipeline, FxSettings, SegViewMode, SharedBgImage, SharedFxSettings,
+};
 use rb_output::{detect_loopback_device, OutputManager};
 use rb_segment::{SegMask, SegStats, SegmentWorker};
 
@@ -247,7 +249,10 @@ impl Engine {
             .as_ref()
             .and_then(OutputManager::pw_active_flag)
             .is_some_and(|f| f.load(Ordering::Acquire))
-            || self.outputs.as_ref().is_some_and(OutputManager::has_loopback)
+            || self
+                .outputs
+                .as_ref()
+                .is_some_and(OutputManager::has_loopback)
     }
 
     pub fn last_error(&self) -> Option<&str> {
@@ -561,8 +566,14 @@ impl Engine {
     pub fn poll_fps(&mut self) -> (f32, f32) {
         let elapsed = self.last_stat_at.elapsed().as_secs_f32();
         if elapsed >= 0.5 {
-            let cap_now = self.capture.as_ref().map_or(0, CaptureWorker::frames_captured);
-            let out_now = self.outputs.as_ref().map_or(0, OutputManager::output_frames);
+            let cap_now = self
+                .capture
+                .as_ref()
+                .map_or(0, CaptureWorker::frames_captured);
+            let out_now = self
+                .outputs
+                .as_ref()
+                .map_or(0, OutputManager::output_frames);
             self.capture_fps = cap_now.saturating_sub(self.last_cap_count) as f32 / elapsed;
             self.output_fps = out_now.saturating_sub(self.last_out_count) as f32 / elapsed;
             self.last_cap_count = cap_now;

@@ -2,8 +2,8 @@ mod bg;
 mod blur;
 mod mask_refine;
 
-pub use bg::{BgImage, BgMode, SharedBgImage, SOLID_COLOR_PRESETS};
 use bg::BgReplacer;
+pub use bg::{BgImage, BgMode, SharedBgImage, SOLID_COLOR_PRESETS};
 use blur::BackgroundBlur;
 use mask_refine::MaskRefiner;
 
@@ -228,10 +228,12 @@ impl FxPipeline {
                     .zip(bot_part.chunks_exact_mut(row_bytes).rev())
                 {
                     for (tp, bp) in top
-                        .chunks_exact_mut(4)
-                        .zip(bot.chunks_exact_mut(4).rev())
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(bot.as_chunks_mut::<4>().0.iter_mut().rev())
                     {
-                        tp.swap_with_slice(bp);
+                        std::mem::swap(tp, bp);
                     }
                 }
                 if !mid_part.is_empty() {
@@ -244,6 +246,7 @@ impl FxPipeline {
     /// Applies a segmentation debug view mode in place using bilinear upscaling.
     /// `content_rect = (cx, cy, cw, ch)` specifies the active (unpadded) mask region so
     /// letterboxed masks from non-16:9 webcams map back with exact aspect ratio.
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_seg_view_in_place(
         &mut self,
         rgba: &mut [u8],
@@ -284,7 +287,12 @@ impl FxPipeline {
             match mode {
                 SegViewMode::Off => return,
                 SegViewMode::Mask => {
-                    for (px, &(x0, x1, fx)) in drow.chunks_exact_mut(4).zip(self.x_lut.iter()) {
+                    for (px, &(x0, x1, fx)) in drow
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(self.x_lut.iter())
+                    {
                         let v = (sample_alpha(mrow0, mrow1, x0, x1, fx, fy, inv_fy) * 255.0) as u8;
                         px[0] = v;
                         px[1] = v;
@@ -293,7 +301,12 @@ impl FxPipeline {
                     }
                 }
                 SegViewMode::Overlay => {
-                    for (px, &(x0, x1, fx)) in drow.chunks_exact_mut(4).zip(self.x_lut.iter()) {
+                    for (px, &(x0, x1, fx)) in drow
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(self.x_lut.iter())
+                    {
                         let a = sample_alpha(mrow0, mrow1, x0, x1, fx, fy, inv_fy);
                         let bg = (1.0 - a) * 0.65;
                         let fg = 1.0 - bg;
@@ -304,7 +317,12 @@ impl FxPipeline {
                     }
                 }
                 SegViewMode::Cutout => {
-                    for (px, &(x0, x1, fx)) in drow.chunks_exact_mut(4).zip(self.x_lut.iter()) {
+                    for (px, &(x0, x1, fx)) in drow
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(self.x_lut.iter())
+                    {
                         let a = sample_alpha(mrow0, mrow1, x0, x1, fx, fy, inv_fy);
                         px[0] = (px[0] as f32 * a) as u8;
                         px[1] = (px[1] as f32 * a) as u8;
@@ -331,10 +349,18 @@ impl FxPipeline {
         mask_seq: u64,
         strength: f32,
     ) {
-        let lut = self
-            .refiner
-            .refine(rgba, frame_w, frame_h, mask, mask_w, mask_h, content_rect, mask_seq);
-        self.blur.apply_in_place(rgba, frame_w, frame_h, lut, strength);
+        let lut = self.refiner.refine(
+            rgba,
+            frame_w,
+            frame_h,
+            mask,
+            mask_w,
+            mask_h,
+            content_rect,
+            mask_seq,
+        );
+        self.blur
+            .apply_in_place(rgba, frame_w, frame_h, lut, strength);
     }
 
     /// Refines `mask` against the live frame's luma and replaces background pixels
@@ -352,10 +378,18 @@ impl FxPipeline {
         mask_seq: u64,
         color: [u8; 3],
     ) {
-        let lut = self
-            .refiner
-            .refine(rgba, frame_w, frame_h, mask, mask_w, mask_h, content_rect, mask_seq);
-        self.bg.apply_color_in_place(rgba, frame_w, frame_h, lut, color);
+        let lut = self.refiner.refine(
+            rgba,
+            frame_w,
+            frame_h,
+            mask,
+            mask_w,
+            mask_h,
+            content_rect,
+            mask_seq,
+        );
+        self.bg
+            .apply_color_in_place(rgba, frame_w, frame_h, lut, color);
     }
 
     /// Refines `mask` against the live frame's luma and replaces background pixels
@@ -374,11 +408,25 @@ impl FxPipeline {
         bg_image: &BgImage,
         blur_strength: u8,
     ) {
-        let lut = self
-            .refiner
-            .refine(rgba, frame_w, frame_h, mask, mask_w, mask_h, content_rect, mask_seq);
-        self.bg
-            .apply_image_in_place(rgba, frame_w, frame_h, lut, bg_image, blur_strength, &mut self.blur);
+        let lut = self.refiner.refine(
+            rgba,
+            frame_w,
+            frame_h,
+            mask,
+            mask_w,
+            mask_h,
+            content_rect,
+            mask_seq,
+        );
+        self.bg.apply_image_in_place(
+            rgba,
+            frame_w,
+            frame_h,
+            lut,
+            bg_image,
+            blur_strength,
+            &mut self.blur,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -430,8 +478,8 @@ pub(crate) fn build_lut_region(
     let max_full = full_len.saturating_sub(1);
     let max_local = src_len.saturating_sub(1) as f32;
     for d in 0..dst_len {
-        let local = ((d as f32 + 0.5) * (src_len as f32 / dst_len as f32) - 0.5)
-            .clamp(0.0, max_local);
+        let local =
+            ((d as f32 + 0.5) * (src_len as f32 / dst_len as f32) - 0.5).clamp(0.0, max_local);
         let pos = (offset as f32 + local).clamp(0.0, max_full as f32);
         let i0 = pos.floor() as usize;
         let i1 = (i0 + 1).min(max_full);
@@ -446,10 +494,12 @@ fn mirror_row_rgba(row: &mut [u8], width: usize) {
     let (left, rest) = row.split_at_mut(half_w * 4);
     let right = &mut rest[(width % 2) * 4..];
     for (lp, rp) in left
-        .chunks_exact_mut(4)
-        .zip(right.chunks_exact_mut(4).rev())
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(right.as_chunks_mut::<4>().0.iter_mut().rev())
     {
-        lp.swap_with_slice(rp);
+        std::mem::swap(lp, rp);
     }
 }
 
@@ -473,7 +523,7 @@ mod tests {
     }
 
     fn pixel_ids(frame: &Frame) -> Vec<u8> {
-        frame.data.chunks_exact(4).map(|p| p[0]).collect()
+        frame.data.as_chunks::<4>().0.iter().map(|p| p[0]).collect()
     }
 
     #[test]
@@ -571,12 +621,30 @@ mod tests {
         let mut rgba = vec![200, 100, 50, 255, 200, 100, 50, 255];
         let mask = [0.0f32, 1.0f32];
 
-        fx.apply_seg_view_in_place(&mut rgba, 2, 1, &mask, 2, 1, (0, 0, 2, 1), SegViewMode::Mask);
+        fx.apply_seg_view_in_place(
+            &mut rgba,
+            2,
+            1,
+            &mask,
+            2,
+            1,
+            (0, 0, 2, 1),
+            SegViewMode::Mask,
+        );
         assert_eq!(&rgba[0..4], &[0, 0, 0, 255]);
         assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
 
         let mut rgba2 = vec![200, 100, 50, 255, 200, 100, 50, 255];
-        fx.apply_seg_view_in_place(&mut rgba2, 2, 1, &mask, 2, 1, (0, 0, 2, 1), SegViewMode::Cutout);
+        fx.apply_seg_view_in_place(
+            &mut rgba2,
+            2,
+            1,
+            &mask,
+            2,
+            1,
+            (0, 0, 2, 1),
+            SegViewMode::Cutout,
+        );
         assert_eq!(&rgba2[0..4], &[0, 0, 0, 255]);
         assert_eq!(&rgba2[4..8], &[200, 100, 50, 255]);
     }
@@ -587,7 +655,16 @@ mod tests {
         let mut rgba = vec![255u8; 2 * 4];
         // Mask has padded zeros on left (col 0) and right (col 3); active content is cols 1..3.
         let mask = [0.0f32, 0.25, 1.0, 0.0];
-        fx.apply_seg_view_in_place(&mut rgba, 2, 1, &mask, 4, 1, (1, 0, 2, 1), SegViewMode::Mask);
+        fx.apply_seg_view_in_place(
+            &mut rgba,
+            2,
+            1,
+            &mask,
+            4,
+            1,
+            (1, 0, 2, 1),
+            SegViewMode::Mask,
+        );
         assert_eq!(&rgba[0..4], &[63, 63, 63, 255]);
         assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
     }
@@ -639,7 +716,7 @@ mod tests {
                     img_blur,
                 );
                 assert_eq!(img_bg.len(), fw * fh * 4);
-                assert!(img_bg.chunks_exact(4).all(|px| px[3] == 255));
+                assert!(img_bg.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
             }
         }
     }

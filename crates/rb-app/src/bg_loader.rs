@@ -96,7 +96,8 @@ pub fn load_preset_image(preset: BgPreset, seq: u64) -> Result<BgImage, String> 
 }
 
 pub fn load_image_file(path: &Path, seq: u64) -> Result<BgImage, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("cannot access {}: {e}", path.display()))?;
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("cannot access {}: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("not a regular file: {}", path.display()));
     }
@@ -106,7 +107,8 @@ pub fn load_image_file(path: &Path, seq: u64) -> Result<BgImage, String> {
             meta.len() as f32 / (1024.0 * 1024.0)
         ));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
     decode_image_bytes(&bytes, seq)
 }
 
@@ -169,14 +171,14 @@ fn decode_png(bytes: &[u8], seq: u64) -> Result<BgImage, String> {
         }
         png::ColorType::Rgb => {
             let mut rgba = Vec::with_capacity(pixels * 4);
-            for rgb in raw.chunks_exact(3).take(pixels) {
+            for rgb in raw.as_chunks::<3>().0.iter().take(pixels) {
                 rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
             }
             rgba
         }
         png::ColorType::GrayscaleAlpha => {
             let mut rgba = Vec::with_capacity(pixels * 4);
-            for ga in raw.chunks_exact(2).take(pixels) {
+            for ga in raw.as_chunks::<2>().0.iter().take(pixels) {
                 rgba.extend_from_slice(&[ga[0], ga[0], ga[0], ga[1]]);
             }
             rgba
@@ -255,7 +257,7 @@ fn decode_webp(bytes: &[u8], seq: u64) -> Result<BgImage, String> {
             return Err("WebP RGB buffer too short".into());
         }
         let mut rgba = Vec::with_capacity(pixels * 4);
-        for rgb in raw.chunks_exact(3).take(pixels) {
+        for rgb in raw.as_chunks::<3>().0.iter().take(pixels) {
             rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
         }
         rgba
@@ -278,7 +280,7 @@ mod tests {
         let src = [42u8, 128, 220, 255].repeat(8 * 8);
         let out = downsample_rgba(&src, 8, 8, 4, 4);
         assert_eq!(out.len(), 4 * 4 * 4);
-        for px in out.chunks_exact(4) {
+        for px in out.as_chunks::<4>().0 {
             assert_eq!(px, &[42, 128, 220, 255]);
         }
     }
@@ -312,8 +314,8 @@ mod tests {
         ] {
             let img = decode_image_bytes(bytes, 0).expect("icon PNG must decode");
             assert_eq!((img.width, img.height), (expected, expected));
-            assert!(img.data.chunks_exact(4).any(|px| px[3] > 200));
-            assert!(img.data.chunks_exact(4).any(|px| px[3] < 50));
+            assert!(img.data.as_chunks::<4>().0.iter().any(|px| px[3] > 200));
+            assert!(img.data.as_chunks::<4>().0.iter().any(|px| px[3] < 50));
         }
     }
 
@@ -323,7 +325,10 @@ mod tests {
             let img = load_preset_image(preset, (i + 1) as u64)
                 .unwrap_or_else(|e| panic!("preset {} failed: {e}", preset.label()));
             assert!(img.width >= 640 && img.height >= 360);
-            assert_eq!(img.data.len(), (img.width as usize) * (img.height as usize) * 4);
+            assert_eq!(
+                img.data.len(),
+                (img.width as usize) * (img.height as usize) * 4
+            );
         }
     }
 

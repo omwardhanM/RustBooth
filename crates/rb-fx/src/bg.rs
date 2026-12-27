@@ -132,7 +132,9 @@ impl BgReplacer {
         }
         let [cr, cg, cb] = color;
         for (px, &m) in rgba[..pixels * 4]
-            .chunks_exact_mut(4)
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
             .zip(&mask_lut[..pixels])
         {
             if m == 255 {
@@ -204,8 +206,10 @@ impl BgReplacer {
         };
 
         for ((px, bpx), &m) in rgba[..byte_len]
-            .chunks_exact_mut(4)
-            .zip(active_bg.chunks_exact(4))
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(active_bg.as_chunks::<4>().0.iter())
             .zip(&mask_lut[..pixels])
         {
             if m == 255 {
@@ -263,7 +267,7 @@ fn scale_cover_bilinear(src: &BgImage, dst_w: usize, dst_h: usize, out: &mut Vec
         let srow1 = &src.data[y1 * src_row_bytes..(y1 + 1) * src_row_bytes];
         let drow = &mut out[dy * dst_row_bytes..(dy + 1) * dst_row_bytes];
 
-        for (dp, &(i0, i1, fx)) in drow.chunks_exact_mut(4).zip(x_lut.iter()) {
+        for (dp, &(i0, i1, fx)) in drow.as_chunks_mut::<4>().0.iter_mut().zip(x_lut.iter()) {
             let inv_fx = 1.0 - fx;
             let w00 = inv_fx * inv_fy;
             let w01 = fx * inv_fy;
@@ -325,7 +329,7 @@ mod tests {
         };
         let mut out = Vec::new();
         scale_cover_bilinear(&img, 2, 2, &mut out);
-        for px in out.chunks_exact(4) {
+        for px in out.as_chunks::<4>().0 {
             assert_eq!(px, &[0, 255, 0, 255]);
         }
 
@@ -348,7 +352,7 @@ mod tests {
             data: p_data,
         };
         scale_cover_bilinear(&p_img, 2, 2, &mut out);
-        for px in out.chunks_exact(4) {
+        for px in out.as_chunks::<4>().0 {
             assert_eq!(px, &[0, 255, 0, 255]);
         }
     }
@@ -406,8 +410,14 @@ mod tests {
         replacer.apply_image_in_place(&mut blurred, w, h, &lut, &bg, 180, &mut blur);
         let left_edge = blurred[((h / 2) * w + (w / 2 - 1)) * 4];
         let right_edge = blurred[((h / 2) * w + (w / 2)) * 4];
-        assert!(left_edge < 240, "expected left edge smoothed, got {left_edge}");
-        assert!(right_edge > 15, "expected right edge smoothed, got {right_edge}");
+        assert!(
+            left_edge < 240,
+            "expected left edge smoothed, got {left_edge}"
+        );
+        assert!(
+            right_edge > 15,
+            "expected right edge smoothed, got {right_edge}"
+        );
         assert_eq!(blurred[((h - 1) * w + (w - 1)) * 4], 40);
     }
 }

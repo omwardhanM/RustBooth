@@ -72,7 +72,10 @@ pub fn paint_raised_bevel(
         return;
     }
     painter.line_segment(
-        [Pos2::new(left, rect.top() + 1.5), Pos2::new(right, rect.top() + 1.5)],
+        [
+            Pos2::new(left, rect.top() + 1.5),
+            Pos2::new(right, rect.top() + 1.5),
+        ],
         Stroke::new(1.0, top_col),
     );
     painter.line_segment(
@@ -92,7 +95,10 @@ pub fn paint_inset_bevel(painter: &Painter, rect: Rect, inset_x: f32, p: &Palett
         return;
     }
     painter.line_segment(
-        [Pos2::new(left, rect.top() + 1.5), Pos2::new(right, rect.top() + 1.5)],
+        [
+            Pos2::new(left, rect.top() + 1.5),
+            Pos2::new(right, rect.top() + 1.5),
+        ],
         Stroke::new(1.0, p.border_inset_top),
     );
     painter.line_segment(
@@ -148,7 +154,10 @@ pub fn surface_card<R>(
         ui.painter().set(
             top_slot,
             Shape::line_segment(
-                [Pos2::new(left, rect.top() + 1.5), Pos2::new(right, rect.top() + 1.5)],
+                [
+                    Pos2::new(left, rect.top() + 1.5),
+                    Pos2::new(right, rect.top() + 1.5),
+                ],
                 Stroke::new(1.0, p.border_top_highlight),
             ),
         );
@@ -210,7 +219,10 @@ pub fn inset_panel<R>(
         ui.painter().set(
             top_slot,
             Shape::line_segment(
-                [Pos2::new(left, rect.top() + 1.5), Pos2::new(right, rect.top() + 1.5)],
+                [
+                    Pos2::new(left, rect.top() + 1.5),
+                    Pos2::new(right, rect.top() + 1.5),
+                ],
                 Stroke::new(1.0, p.border_inset_top),
             ),
         );
@@ -388,7 +400,8 @@ pub fn segmented_tabs<T: Copy + PartialEq>(
         }
     }
 
-    let (track_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, tab_h + pad * 2.0), Sense::hover());
+    let (track_rect, _) =
+        ui.allocate_exact_size(Vec2::new(total_w, tab_h + pad * 2.0), Sense::hover());
     let painter = ui.painter();
     painter.rect(
         track_rect,
@@ -417,7 +430,13 @@ pub fn segmented_tabs<T: Copy + PartialEq>(
                 Stroke::new(1.0, p.border_default),
                 StrokeKind::Inside,
             );
-            paint_raised_bevel(painter, pill, 3.0, p.border_top_highlight, p.border_bottom_rim);
+            paint_raised_bevel(
+                painter,
+                pill,
+                3.0,
+                p.border_top_highlight,
+                p.border_bottom_rim,
+            );
         } else if hovered {
             painter.rect_filled(pill, CornerRadius::same(4), p.bg_surface_hover);
         }
@@ -552,7 +571,11 @@ pub fn toggle_switch(
 /// Compact semantic status badge (`20px` height, `2px` radius, mono `11px`, optional `6px` dot).
 pub fn status_badge(ui: &mut egui::Ui, p: &Palette, text: &str, tone: BadgeTone, with_dot: bool) {
     let (fill, border, fg) = match tone {
-        BadgeTone::Success => (p.accent_success_glow, p.accent_success_border, p.accent_success),
+        BadgeTone::Success => (
+            p.accent_success_glow,
+            p.accent_success_border,
+            p.accent_success,
+        ),
         BadgeTone::Info => (p.accent_info_glow, p.accent_info_border, p.accent_info),
         BadgeTone::Error => (p.accent_error_glow, p.accent_error, p.accent_error),
         BadgeTone::Neutral => (p.bg_surface, p.border_default, p.text_muted),
@@ -665,7 +688,12 @@ pub fn dashed_dropzone(
         };
         let painter = ui.painter();
         painter.rect_filled(rect, CornerRadius::same(radius as u8), fill);
-        paint_dashed_rect(painter, rect.shrink(0.75), radius, Stroke::new(1.25, border_col));
+        paint_dashed_rect(
+            painter,
+            rect.shrink(0.75),
+            radius,
+            Stroke::new(1.25, border_col),
+        );
 
         let cy = rect.center().y;
         let offset = if compact { 17.0 } else { 20.0 };
@@ -726,8 +754,15 @@ pub fn error_banner(ui: &mut egui::Ui, p: &Palette, message: &str) -> bool {
             },
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if chiseled_button(ui, p, "Dismiss", ButtonVariant::Secondary, ButtonSize::Compact, true)
-                .clicked()
+            if chiseled_button(
+                ui,
+                p,
+                "Dismiss",
+                ButtonVariant::Secondary,
+                ButtonSize::Compact,
+                true,
+            )
+            .clicked()
             {
                 dismissed = true;
             }
@@ -848,7 +883,13 @@ pub fn color_swatch_card(
             StrokeKind::Inside,
         );
         if !selected {
-            paint_raised_bevel(painter, rect, 4.0, p.border_top_highlight, p.border_bottom_rim);
+            paint_raised_bevel(
+                painter,
+                rect,
+                4.0,
+                p.border_top_highlight,
+                p.border_bottom_rim,
+            );
         }
 
         let swatch_rect = Rect::from_min_size(
@@ -952,7 +993,11 @@ pub fn preset_thumb_tile(
             },
         );
         if selected {
-            painter.circle_filled(Pos2::new(rect.right() - 12.0, label_y), 3.5, p.accent_primary);
+            painter.circle_filled(
+                Pos2::new(rect.right() - 12.0, label_y),
+                3.5,
+                p.accent_primary,
+            );
         }
     }
 

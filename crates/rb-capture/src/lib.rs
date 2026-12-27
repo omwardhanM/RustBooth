@@ -1,8 +1,8 @@
 mod mjpg;
 mod v4l2;
 
-pub use v4l2::{enumerate_cameras, pick_default_camera_idx, select_best_mode};
 use v4l2::V4l2Camera;
+pub use v4l2::{enumerate_cameras, pick_default_camera_idx, select_best_mode};
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -224,7 +224,10 @@ mod tests {
         let (clean_tx, mut clean_rx) = triple_buffer::<Frame>();
         let (out_tx, mut out_rx) = triple_buffer::<Frame>();
         let mut clean_target = Some(OutputTarget::always(clean_tx));
-        let mut outputs = vec![OutputTarget::gated(out_tx, Arc::new(AtomicBool::new(false)))];
+        let mut outputs = vec![OutputTarget::gated(
+            out_tx,
+            Arc::new(AtomicBool::new(false)),
+        )];
         let mut frame = Frame {
             width: 1,
             height: 1,

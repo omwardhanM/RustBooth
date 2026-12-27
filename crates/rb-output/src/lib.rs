@@ -79,7 +79,10 @@ impl OutputManager {
     /// Reports the highest frame count across active sinks (avoids double-counting dual outputs).
     pub fn output_frames(&self) -> u64 {
         let pw = self.pipewire.as_ref().map_or(0, PipeWireSink::frames_out);
-        let lb = self.loopback.as_ref().map_or(0, V4l2LoopbackSink::frames_out);
+        let lb = self
+            .loopback
+            .as_ref()
+            .map_or(0, V4l2LoopbackSink::frames_out);
         pw.max(lb)
     }
 

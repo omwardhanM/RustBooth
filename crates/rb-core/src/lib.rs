@@ -87,13 +87,7 @@ impl fmt::Display for VideoMode {
         if self.fps_den == 1 {
             write!(f, "{}x{}@{}fps", self.width, self.height, self.fps_num)
         } else {
-            write!(
-                f,
-                "{}x{}@{:.1}fps",
-                self.width,
-                self.height,
-                self.fps_f32()
-            )
+            write!(f, "{}x{}@{:.1}fps", self.width, self.height, self.fps_f32())
         }
     }
 }

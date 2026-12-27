@@ -9,7 +9,12 @@ pub struct LetterboxRect {
 
 impl LetterboxRect {
     pub const fn as_tuple(self) -> (usize, usize, usize, usize) {
-        (self.x as usize, self.y as usize, self.w as usize, self.h as usize)
+        (
+            self.x as usize,
+            self.y as usize,
+            self.w as usize,
+            self.h as usize,
+        )
     }
 }
 
@@ -76,8 +81,18 @@ impl Preprocessor {
         self.src_w = src_w;
         self.src_h = src_h;
         self.rect = compute_letterbox(src_w, src_h, self.dst_w, self.dst_h);
-        self.x_lut = build_lut(src_w, self.dst_w, self.rect.x as usize, self.rect.w as usize);
-        self.y_lut = build_lut(src_h, self.dst_h, self.rect.y as usize, self.rect.h as usize);
+        self.x_lut = build_lut(
+            src_w,
+            self.dst_w,
+            self.rect.x as usize,
+            self.rect.w as usize,
+        );
+        self.y_lut = build_lut(
+            src_h,
+            self.dst_h,
+            self.rect.y as usize,
+            self.rect.h as usize,
+        );
     }
 
     /// Letterboxes and bilinearly resizes tightly-packed `Rgba8` (`src_w x src_h`) into
@@ -167,7 +182,15 @@ mod tests {
         let mut out = vec![0.0f32; 6];
 
         let rect = pre.fill_nchw_f32(&rgba, 2, 1, &mut out);
-        assert_eq!(rect, LetterboxRect { x: 0, y: 0, w: 2, h: 1 });
+        assert_eq!(
+            rect,
+            LetterboxRect {
+                x: 0,
+                y: 0,
+                w: 2,
+                h: 1
+            }
+        );
         assert!((out[0] - 0.0).abs() < 1e-4);
         assert!((out[1] - 1.0).abs() < 1e-4);
     }
@@ -176,23 +199,48 @@ mod tests {
     fn letterbox_preserves_aspect_ratios() {
         assert_eq!(
             compute_letterbox(1280, 720, 512, 288),
-            LetterboxRect { x: 0, y: 0, w: 512, h: 288 }
+            LetterboxRect {
+                x: 0,
+                y: 0,
+                w: 512,
+                h: 288
+            }
         );
         assert_eq!(
             compute_letterbox(640, 480, 512, 288),
-            LetterboxRect { x: 64, y: 0, w: 384, h: 288 }
+            LetterboxRect {
+                x: 64,
+                y: 0,
+                w: 384,
+                h: 288
+            }
         );
         assert_eq!(
             compute_letterbox(1280, 800, 512, 288),
-            LetterboxRect { x: 25, y: 0, w: 461, h: 288 }
+            LetterboxRect {
+                x: 25,
+                y: 0,
+                w: 461,
+                h: 288
+            }
         );
         assert_eq!(
             compute_letterbox(720, 1280, 512, 288),
-            LetterboxRect { x: 175, y: 0, w: 162, h: 288 }
+            LetterboxRect {
+                x: 175,
+                y: 0,
+                w: 162,
+                h: 288
+            }
         );
         assert_eq!(
             compute_letterbox(1920, 800, 512, 288),
-            LetterboxRect { x: 0, y: 37, w: 512, h: 213 }
+            LetterboxRect {
+                x: 0,
+                y: 37,
+                w: 512,
+                h: 213
+            }
         );
     }
 
@@ -206,7 +254,15 @@ mod tests {
         ];
         let mut out = vec![0.0f32; 4 * 2 * 3];
         let rect = pre.fill_nchw_f32(&rgba, 2, 2, &mut out);
-        assert_eq!(rect, LetterboxRect { x: 1, y: 0, w: 2, h: 2 });
+        assert_eq!(
+            rect,
+            LetterboxRect {
+                x: 1,
+                y: 0,
+                w: 2,
+                h: 2
+            }
+        );
         // Left pad pixel (x=0) replicates red; right pad pixel (x=3) replicates blue.
         let plane = 4 * 2;
         assert!((out[0] - 1.0).abs() < 1e-4);

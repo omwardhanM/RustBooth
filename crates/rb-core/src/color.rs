@@ -39,7 +39,12 @@ pub fn yuy2_to_rgba(src: &[u8], src_stride: usize, width: u32, height: u32, dst:
     for row in 0..h {
         let srow = &src[row * src_stride..row * src_stride + src_row_bytes];
         let drow = &mut dst[row * dst_row_bytes..(row + 1) * dst_row_bytes];
-        for (sp, dp) in srow.chunks_exact(4).zip(drow.chunks_exact_mut(8)) {
+        for (sp, dp) in srow
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(drow.as_chunks_mut::<8>().0.iter_mut())
+        {
             let y0 = sp[0] as i32;
             let u = sp[1] as i32 - 128;
             let y1 = sp[2] as i32;
@@ -79,7 +84,12 @@ pub fn rgba_to_yuy2(src: &[u8], width: u32, height: u32, dst: &mut [u8], dst_str
     for row in 0..h {
         let srow = &src[row * src_row_bytes..(row + 1) * src_row_bytes];
         let drow = &mut dst[row * dst_stride..row * dst_stride + dst_row_bytes];
-        for (sp, dp) in srow.chunks_exact(8).zip(drow.chunks_exact_mut(4)) {
+        for (sp, dp) in srow
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .zip(drow.as_chunks_mut::<4>().0.iter_mut())
+        {
             dp.copy_from_slice(&rgba_pair_to_yuy2(&sp[0..4], &sp[4..8]));
         }
     }
@@ -128,7 +138,7 @@ pub fn convert_rgba_frame(
                 if drow.len() < dw * 4 {
                     return;
                 }
-                for dp in drow[..dw * 4].chunks_exact_mut(4) {
+                for dp in drow[..dw * 4].as_chunks_mut::<4>().0 {
                     let si = ((sx_fp >> 16) as usize).min(max_sx) * 4;
                     dp.copy_from_slice(&srow[si..si + 4]);
                     sx_fp += step_x;
@@ -138,7 +148,7 @@ pub fn convert_rgba_frame(
                 if drow.len() < dw * 4 {
                     return;
                 }
-                for dp in drow[..dw * 4].chunks_exact_mut(4) {
+                for dp in drow[..dw * 4].as_chunks_mut::<4>().0 {
                     let si = ((sx_fp >> 16) as usize).min(max_sx) * 4;
                     dp[0] = srow[si + 2];
                     dp[1] = srow[si + 1];
@@ -152,12 +162,15 @@ pub fn convert_rgba_frame(
                 if drow.len() < pairs * 4 {
                     return;
                 }
-                for dp in drow[..pairs * 4].chunks_exact_mut(4) {
+                for dp in drow[..pairs * 4].as_chunks_mut::<4>().0 {
                     let si0 = ((sx_fp >> 16) as usize).min(max_sx) * 4;
                     sx_fp += step_x;
                     let si1 = ((sx_fp >> 16) as usize).min(max_sx) * 4;
                     sx_fp += step_x;
-                    dp.copy_from_slice(&rgba_pair_to_yuy2(&srow[si0..si0 + 4], &srow[si1..si1 + 4]));
+                    dp.copy_from_slice(&rgba_pair_to_yuy2(
+                        &srow[si0..si0 + 4],
+                        &srow[si1..si1 + 4],
+                    ));
                 }
             }
             PixelFormat::Mjpg => {}
@@ -200,7 +213,12 @@ fn convert_rgba_same_size(
             for row in 0..h {
                 let srow = &src[row * row_bytes..(row + 1) * row_bytes];
                 let drow = &mut dst[row * dst_stride..row * dst_stride + row_bytes];
-                for (sp, dp) in srow.chunks_exact(4).zip(drow.chunks_exact_mut(4)) {
+                for (sp, dp) in srow
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(drow.as_chunks_mut::<4>().0.iter_mut())
+                {
                     dp[0] = sp[2];
                     dp[1] = sp[1];
                     dp[2] = sp[0];
@@ -225,7 +243,7 @@ pub fn fill_black(format: PixelFormat, dst: &mut [u8], stride: usize, height: u3
                     break;
                 }
                 let end = (start + stride).min(total);
-                for px in dst[start..end].chunks_exact_mut(4) {
+                for px in dst[start..end].as_chunks_mut::<4>().0 {
                     px[0] = 16;
                     px[1] = 128;
                     px[2] = 16;
@@ -244,8 +262,8 @@ mod tests {
     #[test]
     fn yuy2_rgba_round_trip_close() {
         let rgba: Vec<u8> = vec![
-            220, 40, 40, 255, 220, 40, 40, 255, 40, 200, 40, 255, 40, 200, 40, 255,
-            40, 40, 220, 255, 40, 40, 220, 255, 230, 230, 230, 255, 230, 230, 230, 255,
+            220, 40, 40, 255, 220, 40, 40, 255, 40, 200, 40, 255, 40, 200, 40, 255, 40, 40, 220,
+            255, 40, 40, 220, 255, 230, 230, 230, 255, 230, 230, 230, 255,
         ];
         let mut yuy2 = vec![0u8; 4 * 2 * 2];
         rgba_to_yuy2(&rgba, 4, 2, &mut yuy2, 8);
@@ -274,7 +292,7 @@ mod tests {
             format: PixelFormat::Rgba8,
             seq: 1,
             pts_ns: 0,
-            data: vec![255, 0, 0, 255].repeat(8),
+            data: [255, 0, 0, 255].repeat(8),
         };
         let mut bgrx = vec![0u8; 2 * 2 * 4];
         convert_rgba_frame(&src, PixelFormat::Bgrx8, 2, 2, &mut bgrx, 8);
