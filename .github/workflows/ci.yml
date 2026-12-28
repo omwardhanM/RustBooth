@@ -70,7 +70,8 @@ jobs:
             mesa-vulkan-drivers \
             pkg-config \
             xvfb \
-            x11-utils
+            x11-utils \
+            zsync
 
       - name: Format check
         if: matrix.arch == 'x86_64'
@@ -107,6 +108,7 @@ jobs:
           MAX_GLIBC: ${{ matrix.max_glibc }}
           REQUIRE_APPSTREAM: "1"
           REQUIRE_XVFB: "1"
+          REQUIRE_ZSYNC: "1"
         run: ./packaging/appimage/build-appimage.sh
 
       - name: Upload AppImage artifact
@@ -115,5 +117,6 @@ jobs:
           name: rustbooth-${{ matrix.arch }}-appimage
           path: |
             ${{ runner.temp }}/RustBooth-${{ matrix.arch }}.AppImage
-            ${{ runner.temp }}/RustBooth-${{ matrix.arch }}.AppImage.sha256
+            ${{ runner.temp }}/RustBooth-${{ matrix.arch }}.AppImage.zsync
+            ${{ runner.temp }}/SHA256SUMS.txt
           retention-days: 7

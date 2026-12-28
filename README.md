@@ -30,7 +30,7 @@ RustBooth sits between your physical webcam and your video-call apps (Chrome, Ch
 
 ## Installation
 
-Prebuilt AppImages are published on [GitHub Releases](https://github.com/omwardhanM/RustBooth/releases) with `.sha256` checksum files (requires `glibc 2.39+`, e.g., Ubuntu 24.04+, Debian 13+, Linux Mint 22+, Fedora, or Arch).
+Prebuilt AppImages are published on [GitHub Releases](https://github.com/omwardhanM/RustBooth/releases) with `.zsync` update files and `SHA256SUMS.txt` checksums (requires `glibc 2.39+`, e.g., Ubuntu 24.04+, Debian 13+, Linux Mint 22+, Fedora, or Arch).
 
 | Platform | Package | Download |
 | --- | --- | --- |
@@ -45,9 +45,10 @@ Prebuilt AppImages are published on [GitHub Releases](https://github.com/omwardh
   chmod +x RustBooth-*.AppImage
   ./RustBooth-*.AppImage
   ```
+- **Automatic updates (`zsync`)**: Starting with `v1.0.2`, AppImages embed GitHub Releases `zsync` metadata so **[Gear Lever](https://flathub.org/apps/it.mijorus.gearlever)**, **AppImageUpdate**, and **AppImageLauncher** can check for and apply delta updates automatically.
 - **Adding a custom background**: Drag and drop an image onto the window, click the dropzone to browse, or press `Ctrl+V` after copying an image file or path.
 - **Portable mode**: Place an empty `ui.conf` next to the `.AppImage` or `rustbooth` binary to keep preferences alongside it.
-- **Verify download**: `sha256sum -c RustBooth-x86_64.AppImage.sha256`
+- **Verify download**: `sha256sum -c SHA256SUMS.txt --ignore-missing`
 - **CLI & headless mode**: Run `rustbooth --help` (`-h`) or `rustbooth --version` (`-V`, `-v`). You can also run without a window using `--headless`.
 
 </details>

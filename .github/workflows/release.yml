@@ -59,7 +59,8 @@ jobs:
             mesa-vulkan-drivers \
             pkg-config \
             xvfb \
-            x11-utils
+            x11-utils \
+            zsync
 
       - name: Cache embedded RVM FP16 model
         uses: actions/cache@v6
@@ -73,6 +74,7 @@ jobs:
           MAX_GLIBC: "2.39"
           REQUIRE_APPSTREAM: "1"
           REQUIRE_XVFB: "1"
+          REQUIRE_ZSYNC: "1"
         run: ./packaging/appimage/build-appimage.sh
 
       - uses: actions/upload-artifact@v7
@@ -80,7 +82,8 @@ jobs:
           name: release-${{ matrix.arch }}
           path: |
             dist/RustBooth-${{ matrix.arch }}.AppImage
-            dist/RustBooth-${{ matrix.arch }}.AppImage.sha256
+            dist/RustBooth-${{ matrix.arch }}.AppImage.zsync
+          if-no-files-found: error
           retention-days: 7
 
   publish:
@@ -94,11 +97,16 @@ jobs:
           merge-multiple: true
           path: release-assets
 
+      - name: Verify release assets & generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          ls -lh RustBooth-*
+          sha256sum RustBooth-* | tee SHA256SUMS.txt
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          ls -lh release-assets
-          gh release create --repo "$REPO" "$TAG" release-assets/* --generate-notes --verify-tag
+          gh release create --repo "$REPO" "$TAG" release-assets/RustBooth-* release-assets/SHA256SUMS.txt --generate-notes --verify-tag

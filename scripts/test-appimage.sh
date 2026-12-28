@@ -14,6 +14,7 @@ set -euo pipefail
 #   REQUIRE_APPSTREAM=1    Fail if appstreamcli is missing
 #   REQUIRE_XVFB=1         Fail if xvfb-run/xprop are missing
 #   REQUIRE_PIPEWIRE=1     Fail if --smoke-test cannot connect to PipeWire
+#   REQUIRE_ZSYNC=1        Fail if companion .zsync file is missing or invalid
 
 APPIMAGE="$(readlink -f "${1:?AppImage path required}")"
 APPDIR="$(readlink -f "${2:?AppDir path required}")"
@@ -31,10 +32,51 @@ warn() { echo "WARN: $*" >&2; }
 [[ -x "${APPIMAGE}" ]] || fail "AppImage not executable: ${APPIMAGE}"
 [[ -d "${APPDIR}" ]] || fail "AppDir missing: ${APPDIR}"
 
+TMP_VER="$(mktemp)"
+SMOKE_LOG="$(mktemp)"
+TEST_RT=""
+TEST_CFG=""
+TEST_LOG=""
+cleanup_tmp() {
+  rm -f "${TMP_VER}" "${SMOKE_LOG}" "${TEST_LOG}"
+  if [[ -n "${TEST_RT}" ]]; then rm -rf "${TEST_RT}"; fi
+  if [[ -n "${TEST_CFG}" ]]; then rm -rf "${TEST_CFG}"; fi
+}
+trap cleanup_tmp EXIT
+
 # 1. AppImage Type 2 magic bytes ("AI\x02" at offset 8)
 MAGIC="$(od -An -tx1 -j 8 -N 3 "${APPIMAGE}" | tr -d ' \n')"
 [[ "${MAGIC}" == "414902" ]] || fail "Expected AppImage Type 2 magic 414902, got '${MAGIC}'"
 pass "AppImage Type 2 magic verified (${MAGIC})"
+
+# 1b. Embedded AppImage update information (.upd_info) & companion .zsync validation
+# Use readelf (strictly read-only): objcopy --dump-section without an output file strips appended SquashFS!
+IMG_BASENAME="$(basename "${APPIMAGE}")"
+EXPECTED_UPD="gh-releases-zsync|omwardhanM|RustBooth|latest|${IMG_BASENAME}.zsync"
+ACTUAL_UPD="$(readelf -p .upd_info "${APPIMAGE}" 2>/dev/null \
+  | sed -n 's/^[[:space:]]*\[[[:space:]]*[0-9a-fA-F][0-9a-fA-F]*\][[:space:]]*//p' \
+  | tr -d '\0\r\n')"
+[[ "${ACTUAL_UPD}" == "${EXPECTED_UPD}" ]] \
+  || fail "Unexpected .upd_info '${ACTUAL_UPD}', expected '${EXPECTED_UPD}'"
+pass "Embedded .upd_info verified (${ACTUAL_UPD})"
+
+ZSYNC_FILE="${APPIMAGE}.zsync"
+if [[ -s "${ZSYNC_FILE}" ]]; then
+  ZSYNC_HDR="$(LC_ALL=C awk '/^$/{exit} {print}' "${ZSYNC_FILE}")"
+  echo "${ZSYNC_HDR}" | head -n 1 | grep -q '^zsync:' || fail "Invalid zsync header in ${ZSYNC_FILE}"
+  IMG_LEN="$(wc -c < "${APPIMAGE}")"
+  echo "${ZSYNC_HDR}" | grep -qxF "Filename: ${IMG_BASENAME}" \
+    || fail "zsync Filename mismatch in ${ZSYNC_FILE}"
+  echo "${ZSYNC_HDR}" | grep -qxF "URL: ${IMG_BASENAME}" \
+    || fail "zsync URL mismatch in ${ZSYNC_FILE} (expected 'URL: ${IMG_BASENAME}')"
+  echo "${ZSYNC_HDR}" | grep -qxF "Length: ${IMG_LEN}" \
+    || fail "zsync Length mismatch in ${ZSYNC_FILE} (expected 'Length: ${IMG_LEN}')"
+  pass "Companion .zsync verified (${IMG_BASENAME}.zsync, Length=${IMG_LEN})"
+elif [[ "${REQUIRE_ZSYNC:-0}" == "1" ]]; then
+  fail "Companion .zsync missing or empty: ${ZSYNC_FILE}"
+else
+  warn "Skipping .zsync header check (file not present: ${ZSYNC_FILE})"
+fi
 
 # 2. ELF architecture check
 BIN="${APPDIR}/usr/bin/rustbooth"
@@ -72,18 +114,6 @@ key_count() {
 grep -qx 'StartupWMClass=rustbooth' "${DESKTOP_FILE}" || fail "StartupWMClass=rustbooth missing from .desktop"
 grep -qx 'Icon=rustbooth' "${DESKTOP_FILE}" || fail "Icon=rustbooth missing from .desktop"
 pass "AppDir layout & desktop-file-validate passed"
-
-TMP_VER="$(mktemp)"
-SMOKE_LOG="$(mktemp)"
-TEST_RT=""
-TEST_CFG=""
-TEST_LOG=""
-cleanup_tmp() {
-  rm -f "${TMP_VER}" "${SMOKE_LOG}" "${TEST_LOG}"
-  if [[ -n "${TEST_RT}" ]]; then rm -rf "${TEST_RT}"; fi
-  if [[ -n "${TEST_CFG}" ]]; then rm -rf "${TEST_CFG}"; fi
-}
-trap cleanup_tmp EXIT
 
 # Icon lookup completeness + exact PNG dimensions (matches appimage.github.io worker.sh + Gear Lever)
 [[ -s "${APPDIR}/usr/share/icons/hicolor/scalable/apps/rustbooth.svg" ]] || fail "Missing scalable SVG icon"

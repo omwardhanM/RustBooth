@@ -32,6 +32,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.0.2" date="2026-12-28">
+      <description>
+        <p>Added AppImage zsync update metadata and companion .zsync files for Gear Lever, AppImageUpdate, and AppImageLauncher delta updates, plus consolidated SHA256SUMS.txt release checksums.</p>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-28">
       <description>
         <p>Polished disclosure chevron, active Preview button styling, conditional V4L2 Compatibility status row, and native AppImage release builds.</p>

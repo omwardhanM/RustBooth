@@ -84,10 +84,47 @@ if [[ ! -x "${APPIMAGETOOL}" ]]; then
 fi
 
 OUT_IMG="${OUT_DIR}/RustBooth-${ARCH}.AppImage"
-rm -f "${OUT_IMG}" "${OUT_IMG}.sha256"
-ARCH="${ARCH}" "${APPIMAGETOOL}" --appimage-extract-and-run "${APPDIR}" "${OUT_IMG}"
-chmod 755 "${OUT_IMG}"
-(cd "${OUT_DIR}" && sha256sum "$(basename "${OUT_IMG}")" > "$(basename "${OUT_IMG}").sha256")
+IMG_NAME="$(basename "${OUT_IMG}")"
+OUT_ZSYNC="${OUT_IMG}.zsync"
+OUT_SUMS="${OUT_DIR}/SHA256SUMS.txt"
+UPDATE_INFO="gh-releases-zsync|omwardhanM|RustBooth|latest|${IMG_NAME}.zsync"
+REQUIRE_ZSYNC="${REQUIRE_ZSYNC:-0}"
 
-env -u LD_LIBRARY_PATH MAX_GLIBC="${MAX_GLIBC}" "${ROOT_DIR}/scripts/test-appimage.sh" "${OUT_IMG}" "${APPDIR}" "${ARCH}"
-ls -lh "${OUT_IMG}" "${OUT_IMG}.sha256"
+rm -f "${OUT_IMG}" "${OUT_ZSYNC}" "${OUT_IMG}.sha256" "${OUT_SUMS}"
+(
+  cd "${OUT_DIR}"
+  ARCH="${ARCH}" "${APPIMAGETOOL}" --appimage-extract-and-run \
+    -u "${UPDATE_INFO}" \
+    --file-url "${IMG_NAME}" \
+    "${APPDIR}" "${OUT_IMG}"
+)
+chmod 755 "${OUT_IMG}"
+
+# Fallback check if zsyncmake is available and appimagetool did not leave .zsync beside OUT_IMG.
+if [[ ! -s "${OUT_ZSYNC}" ]] && command -v zsyncmake >/dev/null; then
+  zsyncmake -u "${IMG_NAME}" -o "${OUT_ZSYNC}" "${OUT_IMG}"
+fi
+if [[ ! -s "${OUT_ZSYNC}" ]]; then
+  if [[ "${REQUIRE_ZSYNC}" == "1" ]]; then
+    echo "ERROR: ${OUT_ZSYNC} missing (install 'zsync' for zsyncmake)" >&2
+    exit 1
+  fi
+  echo "WARN: zsyncmake not found; skipped ${IMG_NAME}.zsync generation" >&2
+fi
+
+(
+  cd "${OUT_DIR}"
+  if [[ -s "${IMG_NAME}.zsync" ]]; then
+    sha256sum "${IMG_NAME}" "${IMG_NAME}.zsync" > "$(basename "${OUT_SUMS}")"
+  else
+    sha256sum "${IMG_NAME}" > "$(basename "${OUT_SUMS}")"
+  fi
+)
+
+env -u LD_LIBRARY_PATH MAX_GLIBC="${MAX_GLIBC}" REQUIRE_ZSYNC="${REQUIRE_ZSYNC}" \
+  "${ROOT_DIR}/scripts/test-appimage.sh" "${OUT_IMG}" "${APPDIR}" "${ARCH}"
+if [[ -s "${OUT_ZSYNC}" ]]; then
+  ls -lh "${OUT_IMG}" "${OUT_ZSYNC}" "${OUT_SUMS}"
+else
+  ls -lh "${OUT_IMG}" "${OUT_SUMS}"
+fi
