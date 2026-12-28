@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -14,7 +14,17 @@ use rb_fx::{
 use rb_output::{detect_loopback_device, OutputManager};
 use rb_segment::{SegMask, SegStats, SegmentWorker};
 
-use crate::bg_loader::{load_image_file, load_preset_image, BgPreset};
+use crate::bg_loader::{
+    downsample_cover_rgba, load_image_file, load_preset_image, BgPreset, THUMB_H, THUMB_W,
+};
+use crate::ui::theme::MAX_CUSTOM_BGS;
+
+#[derive(Clone, Debug)]
+pub struct CustomBgEntry {
+    pub id: u64,
+    pub path: PathBuf,
+    pub label: String,
+}
 
 const CAPTURE_RETRY_BACKOFF: Duration = Duration::from_secs(2);
 /// Holds the webcam open briefly after a consumer disconnects so portal/browser
@@ -33,6 +43,10 @@ pub struct Engine {
     bg_img_seq: u64,
     active_bg_preset: Option<BgPreset>,
     active_bg_label: Option<String>,
+    active_custom_bg_id: Option<u64>,
+    custom_bgs: Vec<CustomBgEntry>,
+    next_custom_bg_id: u64,
+    pending_thumbs: Vec<(u64, Vec<u8>)>,
     last_bg_error: Option<String>,
     seg_enabled: bool,
     seg_worker: Option<SegmentWorker>,
@@ -75,6 +89,10 @@ impl Engine {
             bg_img_seq: 0,
             active_bg_preset: None,
             active_bg_label: None,
+            active_custom_bg_id: None,
+            custom_bgs: Vec::new(),
+            next_custom_bg_id: 1,
+            pending_thumbs: Vec::new(),
             last_bg_error: None,
             seg_enabled: initial_seg_enabled,
             seg_worker: None,
@@ -187,13 +205,121 @@ impl Engine {
 
     pub fn set_bg_image_file(&mut self, path: &Path) -> Result<(), String> {
         let next_seq = self.bg_img_seq.wrapping_add(1).max(1);
-        let label = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| path.display().to_string());
-        let res = load_image_file(path, next_seq);
-        self.install_bg_image(res, next_seq, None, label)
+        let label = bg_file_label(path);
+        let img = load_image_file(path, next_seq).inspect_err(|err| {
+            self.last_bg_error = Some(err.clone());
+        })?;
+        let thumb = downsample_cover_rgba(
+            &img.data,
+            img.width as usize,
+            img.height as usize,
+            THUMB_W,
+            THUMB_H,
+        );
+        self.install_bg_image(Ok(img), next_seq, None, label.clone())?;
+        let id = self.upsert_custom_bg(path, label);
+        self.active_custom_bg_id = Some(id);
+        self.pending_thumbs.retain(|(existing, _)| *existing != id);
+        self.pending_thumbs.push((id, thumb));
+        Ok(())
+    }
+
+    pub fn restore_custom_bg_paths(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            if self.custom_bgs.len() >= MAX_CUSTOM_BGS {
+                break;
+            }
+            if !path.is_file() {
+                continue;
+            }
+            let key = canonical_or_raw(path);
+            if self
+                .custom_bgs
+                .iter()
+                .any(|e| canonical_or_raw(&e.path) == key)
+            {
+                continue;
+            }
+            let id = self.next_custom_bg_id;
+            self.next_custom_bg_id += 1;
+            self.custom_bgs.push(CustomBgEntry {
+                id,
+                path: path.clone(),
+                label: bg_file_label(path),
+            });
+        }
+    }
+
+    pub fn select_custom_bg(&mut self, id: u64) -> Result<(), String> {
+        let (path, label) = self
+            .custom_bgs
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| (e.path.clone(), e.label.clone()))
+            .ok_or_else(|| "Custom background not found".to_string())?;
+        let next_seq = self.bg_img_seq.wrapping_add(1).max(1);
+        let img = load_image_file(&path, next_seq).inspect_err(|err| {
+            self.last_bg_error = Some(err.clone());
+        })?;
+        self.install_bg_image(Ok(img), next_seq, None, label)?;
+        self.active_custom_bg_id = Some(id);
+        Ok(())
+    }
+
+    pub fn remove_custom_bg(&mut self, id: u64) -> bool {
+        let before = self.custom_bgs.len();
+        self.custom_bgs.retain(|e| e.id != id);
+        self.pending_thumbs.retain(|(tid, _)| *tid != id);
+        let removed = self.custom_bgs.len() != before;
+        if removed && self.active_custom_bg_id == Some(id) {
+            self.active_custom_bg_id = None;
+            let _ = self.set_bg_preset(BgPreset::Office);
+        }
+        removed
+    }
+
+    pub fn custom_bg_entries(&self) -> &[CustomBgEntry] {
+        &self.custom_bgs
+    }
+
+    pub fn custom_bg_paths(&self) -> Vec<PathBuf> {
+        self.custom_bgs.iter().map(|e| e.path.clone()).collect()
+    }
+
+    pub fn active_custom_bg_id(&self) -> Option<u64> {
+        self.active_custom_bg_id
+    }
+
+    pub fn take_pending_thumbs(&mut self) -> Vec<(u64, Vec<u8>)> {
+        std::mem::take(&mut self.pending_thumbs)
+    }
+
+    fn upsert_custom_bg(&mut self, path: &Path, label: String) -> u64 {
+        let key = canonical_or_raw(path);
+        if let Some(pos) = self
+            .custom_bgs
+            .iter()
+            .position(|e| canonical_or_raw(&e.path) == key)
+        {
+            let mut entry = self.custom_bgs.remove(pos);
+            entry.path = path.to_path_buf();
+            entry.label = label;
+            let id = entry.id;
+            self.custom_bgs.insert(0, entry);
+            return id;
+        }
+        let id = self.next_custom_bg_id;
+        self.next_custom_bg_id += 1;
+        self.custom_bgs.insert(
+            0,
+            CustomBgEntry {
+                id,
+                path: path.to_path_buf(),
+                label,
+            },
+        );
+        self.custom_bgs.truncate(MAX_CUSTOM_BGS);
+        id
     }
 
     fn install_bg_image(
@@ -209,6 +335,9 @@ impl Engine {
                 self.shared_bg_image.set(Some(Arc::new(img)));
                 self.active_bg_preset = preset;
                 self.active_bg_label = Some(label);
+                if preset.is_some() {
+                    self.active_custom_bg_id = None;
+                }
                 self.last_bg_error = None;
                 Ok(())
             }
@@ -595,5 +724,71 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+fn bg_file_label(path: &Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+fn canonical_or_raw(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_bg_orders_newest_first_dedups_switches_and_removes() {
+        let dir =
+            std::env::temp_dir().join(format!("rustbooth_custom_bg_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("alpha.png");
+        let b = dir.join("beta.png");
+        let img_bytes = include_bytes!("../../../assets/icons/rustbooth-64.png");
+        std::fs::write(&a, img_bytes).unwrap();
+        std::fs::write(&b, img_bytes).unwrap();
+
+        let mut engine = Engine::new(None, FxSettings::default(), false);
+        engine.set_bg_image_file(&a).unwrap();
+        let id_a = engine.active_custom_bg_id().unwrap();
+        engine.set_bg_image_file(&b).unwrap();
+        let id_b = engine.active_custom_bg_id().unwrap();
+        assert_ne!(id_a, id_b);
+        assert_eq!(engine.custom_bg_entries()[0].id, id_b);
+        assert_eq!(engine.custom_bg_entries()[1].id, id_a);
+
+        // Re-adding alpha moves it to front without creating a duplicate.
+        engine.set_bg_image_file(&a).unwrap();
+        assert_eq!(engine.custom_bg_entries().len(), 2);
+        assert_eq!(engine.custom_bg_entries()[0].id, id_a);
+
+        // Switching to preset clears active_custom_bg_id; re-selecting restores it without reordering.
+        engine.set_bg_preset(BgPreset::Home).unwrap();
+        assert_eq!(engine.active_custom_bg_id(), None);
+        engine.select_custom_bg(id_b).unwrap();
+        assert_eq!(engine.active_custom_bg_id(), Some(id_b));
+        assert_eq!(engine.active_bg_preset(), None);
+        assert_eq!(engine.custom_bg_entries()[0].id, id_a);
+
+        // Removing the active custom background falls back to Office.
+        assert!(engine.remove_custom_bg(id_b));
+        assert_eq!(engine.active_custom_bg_id(), None);
+        assert_eq!(engine.active_bg_preset(), Some(BgPreset::Office));
+        assert_eq!(engine.custom_bg_entries().len(), 1);
+
+        // Pending thumbnails include entries loaded via set_bg_image_file.
+        assert!(!engine.take_pending_thumbs().is_empty());
+
+        // Restore ignores nonexistent files and avoids duplicates.
+        engine.restore_custom_bg_paths(&[a.clone(), dir.join("missing.png"), b.clone()]);
+        assert_eq!(engine.custom_bg_entries().len(), 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -7,22 +7,23 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Stroke, Stro
 use rb_core::{PixelFormat, SinkState};
 use rb_fx::{BgImage, BgMode, FxSettings, SegViewMode, SOLID_COLOR_PRESETS};
 
-use crate::bg_loader::{downsample_rgba, load_preset_image, BgPreset};
+use crate::bg_loader::{
+    downsample_cover_rgba, downsample_rgba, load_image_file, load_preset_image, BgPreset, THUMB_H,
+    THUMB_W,
+};
 use crate::engine::Engine;
 use crate::instance::SingleInstance;
 use crate::tray::{TrayCommand, TrayController, TrayState};
 use crate::ui::theme::{self, bold_font, mono_font, sans_font, Palette, UiPrefs};
 use crate::ui::titlebar::{self, WINDOW_CORNER_RADIUS};
 use crate::ui::widgets::{
-    self, card_heading, chiseled_button, color_swatch_card, dashed_dropzone, disclosure_row,
-    error_banner, helper_text, inset_panel, paint_dashed_rect, paint_dot_grid, preset_thumb_tile,
-    segmented_tabs, static_tag, status_badge, surface_card, tactile_slider_pct, toggle_switch,
-    BadgeTone, ButtonSize, ButtonVariant,
+    self, card_heading, chiseled_button, color_swatch_card, custom_thumb_tile, dashed_dropzone,
+    disclosure_row, error_banner, helper_text, inset_panel, paint_dashed_rect, paint_dot_grid,
+    preset_thumb_tile, segmented_tabs, static_tag, status_badge, surface_card, tactile_slider_pct,
+    toggle_switch, BadgeTone, ButtonSize, ButtonVariant,
 };
 use crate::ui::Tab;
 
-const THUMB_W: usize = 192;
-const THUMB_H: usize = 108;
 const TWO_COL_MIN_WIDTH: f32 = 760.0;
 const MAX_CONTENT_WIDTH: f32 = 1160.0;
 const ABOUT_LABEL_W: f32 = 100.0;
@@ -53,6 +54,9 @@ pub struct RustBoothApp {
     preview_tex: Option<egui::TextureHandle>,
     preview_dims: (u32, u32),
     preset_thumbs: [Option<egui::TextureHandle>; 4],
+    custom_thumbs: HashMap<u64, egui::TextureHandle>,
+    thumb_loader_rx: Option<Receiver<(u64, Vec<u8>)>>,
+    restored_thumbs_started: bool,
     thumbs_loaded: bool,
     file_picker_rx: Option<Receiver<Option<PathBuf>>>,
     copied_tag: Option<(&'static str, Instant)>,
@@ -72,7 +76,9 @@ impl RustBoothApp {
         hide_supported: bool,
         single_instance: SingleInstance,
     ) -> Self {
+        let prefs = theme::load_prefs();
         let mut engine = Engine::new(preferred_device, initial_fx, initial_seg_enabled);
+        engine.restore_custom_bg_paths(&prefs.custom_bgs);
         if let Some(path) = initial_bg_image {
             let _ = engine.set_bg_image_file(&path);
         } else if let Some(preset) = initial_preset {
@@ -80,7 +86,6 @@ impl RustBoothApp {
         } else if initial_fx.bg_mode == BgMode::Image {
             engine.ensure_bg_image_loaded();
         }
-        let prefs = theme::load_prefs();
         ctx.set_zoom_factor(prefs.ui_scale);
         single_instance.set_repaint_ctx(ctx.clone());
         let mut tray = TrayController::new(app_icon.as_ref());
@@ -115,6 +120,9 @@ impl RustBoothApp {
             preview_tex: None,
             preview_dims: (0, 0),
             preset_thumbs: [None, None, None, None],
+            custom_thumbs: HashMap::new(),
+            thumb_loader_rx: None,
+            restored_thumbs_started: false,
             thumbs_loaded: false,
             file_picker_rx: None,
             copied_tag: None,
@@ -127,7 +135,12 @@ impl RustBoothApp {
     }
 
     fn save_prefs(&self) {
-        theme::save_prefs(self.prefs);
+        theme::save_prefs(&self.prefs);
+    }
+
+    fn sync_custom_bg_prefs(&mut self) {
+        self.prefs.custom_bgs = self.engine.custom_bg_paths();
+        self.save_prefs();
     }
 
     fn toggle_theme(&mut self, ctx: &egui::Context) {
@@ -276,6 +289,85 @@ impl RustBoothApp {
         }
     }
 
+    fn sync_custom_thumbs(&mut self, ctx: &egui::Context) {
+        self.custom_thumbs
+            .retain(|id, _| self.engine.custom_bg_entries().iter().any(|e| e.id == *id));
+        for (id, rgba) in self.engine.take_pending_thumbs() {
+            let color_img = egui::ColorImage::from_rgba_unmultiplied([THUMB_W, THUMB_H], &rgba);
+            self.custom_thumbs.insert(
+                id,
+                ctx.load_texture(
+                    format!("custom_bg_thumb_{id}"),
+                    color_img,
+                    egui::TextureOptions::LINEAR,
+                ),
+            );
+        }
+
+        if !self.restored_thumbs_started {
+            self.restored_thumbs_started = true;
+            let to_load: Vec<(u64, PathBuf)> = self
+                .engine
+                .custom_bg_entries()
+                .iter()
+                .filter(|e| !self.custom_thumbs.contains_key(&e.id))
+                .map(|e| (e.id, e.path.clone()))
+                .collect();
+            if !to_load.is_empty() {
+                let (tx, rx) = mpsc::channel();
+                self.thumb_loader_rx = Some(rx);
+                let wake = ctx.clone();
+                std::thread::spawn(move || {
+                    for (id, path) in to_load {
+                        if let Ok(img) = load_image_file(&path, 0) {
+                            let rgba = downsample_cover_rgba(
+                                &img.data,
+                                img.width as usize,
+                                img.height as usize,
+                                THUMB_W,
+                                THUMB_H,
+                            );
+                            if tx.send((id, rgba)).is_err() {
+                                break;
+                            }
+                            wake.request_repaint();
+                        }
+                    }
+                });
+            }
+        }
+
+        if let Some(rx) = &self.thumb_loader_rx {
+            let mut disconnected = false;
+            loop {
+                match rx.try_recv() {
+                    Ok((id, rgba)) => {
+                        if self.engine.custom_bg_entries().iter().any(|e| e.id == id) {
+                            let color_img =
+                                egui::ColorImage::from_rgba_unmultiplied([THUMB_W, THUMB_H], &rgba);
+                            self.custom_thumbs.insert(
+                                id,
+                                ctx.load_texture(
+                                    format!("custom_bg_thumb_{id}"),
+                                    color_img,
+                                    egui::TextureOptions::LINEAR,
+                                ),
+                            );
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+            if disconnected {
+                self.thumb_loader_rx = None;
+            }
+        }
+    }
+
     fn spawn_file_picker(&mut self) {
         if self.file_picker_rx.is_some() {
             return;
@@ -333,6 +425,7 @@ impl RustBoothApp {
 
     fn apply_custom_bg_path(&mut self, path: PathBuf) {
         if self.engine.set_bg_image_file(&path).is_ok() {
+            self.sync_custom_bg_prefs();
             let mut fx = self.engine.fx_settings();
             fx.bg_mode = BgMode::Image;
             fx.seg_view = SegViewMode::Off;
@@ -758,9 +851,34 @@ impl RustBoothApp {
             }
             BgMode::Image => {
                 self.ensure_preset_thumbs(ctx);
+                self.sync_custom_thumbs(ctx);
                 let cur_preset = self.engine.active_bg_preset();
+                let cur_custom_id = self.engine.active_custom_bg_id();
                 let active_label = self.engine.active_bg_label().map(ToOwned::to_owned);
                 let picking = self.file_picker_rx.is_some();
+
+                enum TileItem {
+                    Custom { id: u64, label: String },
+                    Preset { idx: usize, preset: BgPreset },
+                }
+                enum TileClick {
+                    SelectCustom(u64),
+                    RemoveCustom(u64),
+                    SelectPreset(BgPreset),
+                }
+
+                let mut items: Vec<TileItem> = self
+                    .engine
+                    .custom_bg_entries()
+                    .iter()
+                    .map(|e| TileItem::Custom {
+                        id: e.id,
+                        label: truncate_label(&e.label, 18),
+                    })
+                    .collect();
+                for (idx, &preset) in BgPreset::ALL.iter().enumerate() {
+                    items.push(TileItem::Preset { idx, preset });
+                }
 
                 surface_card(ui, p, |ui| {
                     ui.horizontal(|ui| {
@@ -781,30 +899,66 @@ impl RustBoothApp {
 
                     let gap = ui.spacing().item_spacing.x;
                     let tile_w = ((ui.available_width() - gap) * 0.5).floor().max(110.0);
-                    for pair_idx in (0..BgPreset::ALL.len()).step_by(2) {
-                        if pair_idx > 0 {
+                    let mut action: Option<TileClick> = None;
+                    for (row_idx, pair) in items.chunks(2).enumerate() {
+                        if row_idx > 0 {
                             ui.add_space(2.0);
                         }
                         ui.horizontal(|ui| {
-                            for offset in 0..2 {
-                                let idx = pair_idx + offset;
-                                if let Some(&preset) = BgPreset::ALL.get(idx) {
-                                    let tex_id = self.preset_thumbs[idx].as_ref().map(|t| t.id());
-                                    if preset_thumb_tile(
-                                        ui,
-                                        p,
-                                        preset.label(),
-                                        tex_id,
-                                        cur_preset == Some(preset),
-                                        tile_w,
-                                    )
-                                    .clicked()
-                                    {
-                                        let _ = self.engine.set_bg_preset(preset);
+                            for item in pair {
+                                match item {
+                                    TileItem::Custom { id, label } => {
+                                        let tex_id = self.custom_thumbs.get(id).map(|t| t.id());
+                                        let act = custom_thumb_tile(
+                                            ui,
+                                            p,
+                                            *id,
+                                            label,
+                                            tex_id,
+                                            cur_custom_id == Some(*id),
+                                            tile_w,
+                                        );
+                                        if act.remove_clicked {
+                                            action = Some(TileClick::RemoveCustom(*id));
+                                        } else if act.clicked {
+                                            action = Some(TileClick::SelectCustom(*id));
+                                        }
+                                    }
+                                    TileItem::Preset { idx, preset } => {
+                                        let tex_id =
+                                            self.preset_thumbs[*idx].as_ref().map(|t| t.id());
+                                        if preset_thumb_tile(
+                                            ui,
+                                            p,
+                                            preset.label(),
+                                            tex_id,
+                                            cur_preset == Some(*preset),
+                                            tile_w,
+                                        )
+                                        .clicked()
+                                        {
+                                            action = Some(TileClick::SelectPreset(*preset));
+                                        }
                                     }
                                 }
                             }
                         });
+                    }
+                    if let Some(act) = action {
+                        match act {
+                            TileClick::SelectCustom(id) => {
+                                let _ = self.engine.select_custom_bg(id);
+                            }
+                            TileClick::RemoveCustom(id) => {
+                                if self.engine.remove_custom_bg(id) {
+                                    self.custom_thumbs.remove(&id);
+                                    self.sync_custom_bg_prefs();
+                                }
+                            }
+                            TileClick::SelectPreset(preset) => {
+                                let _ = self.engine.set_bg_preset(preset);
+                            }
+                        }
                     }
 
                     ui.add_space(10.0);
@@ -1626,7 +1780,10 @@ impl eframe::App for RustBoothApp {
 
         self.tray.sync_state(self.current_tray_state());
 
-        if self.engine.is_running() || self.file_picker_rx.is_some() {
+        if self.engine.is_running()
+            || self.file_picker_rx.is_some()
+            || self.thumb_loader_rx.is_some()
+        {
             let interval = if self.engine.preview_enabled() && self.engine.is_running() {
                 Duration::from_millis(33)
             } else {

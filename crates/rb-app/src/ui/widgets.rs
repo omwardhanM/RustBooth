@@ -992,6 +992,11 @@ pub fn color_swatch_card(
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+pub struct ThumbTileAction {
+    pub clicked: bool,
+    pub remove_clicked: bool,
+}
+
 /// Selectable `16:9` background preset thumbnail tile with Signal Orange active stroke.
 pub fn preset_thumb_tile(
     ui: &mut egui::Ui,
@@ -1001,6 +1006,36 @@ pub fn preset_thumb_tile(
     selected: bool,
     width: f32,
 ) -> Response {
+    let (resp, _rm) = draw_thumb_tile(ui, p, label, tex_id, selected, width, None);
+    resp
+}
+
+/// Selectable `16:9` custom background thumbnail tile with a subtle vector `×` remove pill.
+pub fn custom_thumb_tile(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    id: u64,
+    label: &str,
+    tex_id: Option<egui::TextureId>,
+    selected: bool,
+    width: f32,
+) -> ThumbTileAction {
+    let (resp, remove_clicked) = draw_thumb_tile(ui, p, label, tex_id, selected, width, Some(id));
+    ThumbTileAction {
+        clicked: resp.clicked() && !remove_clicked,
+        remove_clicked,
+    }
+}
+
+fn draw_thumb_tile(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    label: &str,
+    tex_id: Option<egui::TextureId>,
+    selected: bool,
+    width: f32,
+    remove_id: Option<u64>,
+) -> (Response, bool) {
     let w = width.max(100.0);
     let img_w = (w - 6.0).max(1.0);
     // Strict 16:9 inner image area with no height cap so maximized tiles never squish.
@@ -1008,18 +1043,43 @@ pub fn preset_thumb_tile(
     let label_h = 24.0;
     let size = Vec2::new(w, img_h + 3.0 + label_h);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let img_rect = Rect::from_min_size(rect.min + Vec2::new(3.0, 3.0), Vec2::new(img_w, img_h));
+
+    let mut remove_clicked = false;
+    let mut rm_rect = None;
+    let mut rm_hovered = false;
+    if let Some(id) = remove_id {
+        let btn_rect = Rect::from_min_size(
+            Pos2::new(img_rect.right() - 24.0, img_rect.top() + 4.0),
+            Vec2::new(20.0, 20.0),
+        );
+        let btn_resp = ui.interact(btn_rect, ui.scope_id().with(("rm_bg", id)), Sense::click());
+        rm_hovered = btn_resp.hovered() || btn_resp.is_pointer_button_down_on();
+        let show_rm = selected || resp.hovered() || rm_hovered;
+        if show_rm {
+            rm_rect = Some(btn_rect);
+            if btn_resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Remove background")
+                .clicked()
+            {
+                remove_clicked = true;
+            }
+        }
+    }
 
     if ui.is_rect_visible(rect) {
+        let hovered = resp.hovered() || rm_hovered;
         let fill = if selected {
             p.accent_primary_glow
-        } else if resp.hovered() {
+        } else if hovered {
             p.bg_surface_hover
         } else {
             p.bg_subtle
         };
         let border = if selected {
             p.accent_primary
-        } else if resp.hovered() {
+        } else if hovered {
             p.border_strong
         } else {
             p.border_default
@@ -1033,7 +1093,6 @@ pub fn preset_thumb_tile(
             StrokeKind::Inside,
         );
 
-        let img_rect = Rect::from_min_size(rect.min + Vec2::new(3.0, 3.0), Vec2::new(img_w, img_h));
         if let Some(id) = tex_id {
             painter.image(
                 id,
@@ -1045,8 +1104,44 @@ pub fn preset_thumb_tile(
             painter.rect_filled(img_rect, CornerRadius::same(4), p.bg_inset);
         }
 
+        if let Some(btn_rect) = rm_rect {
+            let pill_fill = if rm_hovered {
+                p.accent_error
+            } else {
+                Color32::from_rgba_unmultiplied(15, 18, 24, 175)
+            };
+            let pill_stroke = Color32::from_rgba_unmultiplied(255, 255, 255, 70);
+            painter.rect(
+                btn_rect,
+                CornerRadius::same(4),
+                pill_fill,
+                Stroke::new(1.0, pill_stroke),
+                StrokeKind::Inside,
+            );
+            let c = btn_rect.center();
+            let d = 3.5;
+            let x_stroke = Stroke::new(1.6, Color32::WHITE);
+            painter.line_segment(
+                [Pos2::new(c.x - d, c.y - d), Pos2::new(c.x + d, c.y + d)],
+                x_stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x + d, c.y - d), Pos2::new(c.x - d, c.y + d)],
+                x_stroke,
+            );
+        }
+
         let label_y = rect.bottom() - label_h * 0.5;
-        painter.text(
+        let label_max_x = if selected {
+            rect.right() - 22.0
+        } else {
+            rect.right() - 8.0
+        };
+        let text_clip = Rect::from_min_max(
+            Pos2::new(rect.left() + 8.0, rect.bottom() - label_h),
+            Pos2::new(label_max_x.max(rect.left() + 8.0), rect.bottom()),
+        );
+        painter.with_clip_rect(text_clip).text(
             Pos2::new(rect.left() + 9.0, label_y),
             Align2::LEFT_CENTER,
             label,
@@ -1070,7 +1165,10 @@ pub fn preset_thumb_tile(
         }
     }
 
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    (
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand),
+        remove_clicked,
+    )
 }
 
 #[cfg(test)]

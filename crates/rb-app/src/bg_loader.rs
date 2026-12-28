@@ -10,6 +10,8 @@ use zune_jpeg::JpegDecoder;
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_BG_DIM: u32 = 4096;
 const MAX_BG_PIXELS: u64 = 16_777_216;
+pub const THUMB_W: usize = 192;
+pub const THUMB_H: usize = 108;
 
 /// Embedded background replacement presets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -71,6 +73,50 @@ pub fn downsample_rgba(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -
         let fy = sy - y0 as f32;
         for dx in 0..dw {
             let sx = ((dx as f32 + 0.5) * x_scale - 0.5).clamp(0.0, (sw - 1) as f32);
+            let x0 = sx.floor() as usize;
+            let x1 = (x0 + 1).min(sw - 1);
+            let fx = sx - x0 as f32;
+
+            let i00 = (y0 * sw + x0) * 4;
+            let i10 = (y0 * sw + x1) * 4;
+            let i01 = (y1 * sw + x0) * 4;
+            let i11 = (y1 * sw + x1) * 4;
+            let dst = (dy * dw + dx) * 4;
+            for c in 0..4 {
+                let top = src[i00 + c] as f32 * (1.0 - fx) + src[i10 + c] as f32 * fx;
+                let bot = src[i01 + c] as f32 * (1.0 - fx) + src[i11 + c] as f32 * fx;
+                out[dst + c] = (top * (1.0 - fy) + bot * fy).round() as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Center-crops `src` to match `dw:dh` aspect ratio, then bilinearly downscales to `dw×dh`
+/// so portrait and ultrawide custom images never appear squished inside `16:9` thumbnail tiles.
+pub fn downsample_cover_rgba(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
+    let mut out = vec![0u8; dw * dh * 4];
+    if sw == 0 || sh == 0 || dw == 0 || dh == 0 || src.len() < sw * sh * 4 {
+        return out;
+    }
+    let src_aspect = sw as f32 / sh as f32;
+    let dst_aspect = dw as f32 / dh as f32;
+    let (crop_x, crop_y, crop_w, crop_h) = if src_aspect > dst_aspect {
+        let cw = sh as f32 * dst_aspect;
+        ((sw as f32 - cw) * 0.5, 0.0, cw, sh as f32)
+    } else {
+        let ch = sw as f32 / dst_aspect;
+        (0.0, (sh as f32 - ch) * 0.5, sw as f32, ch)
+    };
+    let x_scale = crop_w / dw as f32;
+    let y_scale = crop_h / dh as f32;
+    for dy in 0..dh {
+        let sy = (crop_y + (dy as f32 + 0.5) * y_scale - 0.5).clamp(0.0, (sh - 1) as f32);
+        let y0 = sy.floor() as usize;
+        let y1 = (y0 + 1).min(sh - 1);
+        let fy = sy - y0 as f32;
+        for dx in 0..dw {
+            let sx = (crop_x + (dx as f32 + 0.5) * x_scale - 0.5).clamp(0.0, (sw - 1) as f32);
             let x0 = sx.floor() as usize;
             let x1 = (x0 + 1).min(sw - 1);
             let fx = sx - x0 as f32;
@@ -283,6 +329,31 @@ mod tests {
         for px in out.as_chunks::<4>().0 {
             assert_eq!(px, &[42, 128, 220, 255]);
         }
+    }
+
+    #[test]
+    fn downsample_cover_rgba_crops_without_distortion() {
+        // 32x9 image: outer left/right 8 cols are red, middle 16 cols are green (16:9 center).
+        let (sw, sh) = (32, 9);
+        let mut src = Vec::with_capacity(sw * sh * 4);
+        for _y in 0..sh {
+            for x in 0..sw {
+                let px = if (8..24).contains(&x) {
+                    [0u8, 255, 0, 255]
+                } else {
+                    [255u8, 0, 0, 255]
+                };
+                src.extend_from_slice(&px);
+            }
+        }
+        let out = downsample_cover_rgba(&src, sw, sh, 16, 9);
+        assert_eq!(out.len(), 16 * 9 * 4);
+        for px in out.as_chunks::<4>().0 {
+            assert_eq!(px, &[0, 255, 0, 255]);
+        }
+        assert!(downsample_cover_rgba(&[], 0, 0, 4, 4)
+            .iter()
+            .all(|&b| b == 0));
     }
 
     #[test]

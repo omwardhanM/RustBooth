@@ -349,6 +349,8 @@ pub fn apply_visuals(ctx: &egui::Context, p: &Palette) {
 }
 
 const PORTABLE_CONFIG_FILE: &str = "rustbooth.conf";
+pub const MAX_CUSTOM_BGS: usize = 12;
+const PATH_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS.add(b'%');
 
 fn config_path() -> Option<PathBuf> {
     let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
@@ -398,13 +400,14 @@ fn resolve_config_path_from(
 }
 
 /// Persisted lightweight UI preferences stored in `rustbooth.conf` (portable or XDG config dir).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UiPrefs {
     pub theme: ThemeMode,
     pub system_tray: bool,
     pub keep_running_on_close: bool,
     pub rounded_corners: bool,
     pub ui_scale: f32,
+    pub custom_bgs: Vec<PathBuf>,
 }
 
 impl Default for UiPrefs {
@@ -415,6 +418,7 @@ impl Default for UiPrefs {
             keep_running_on_close: true,
             rounded_corners: true,
             ui_scale: 1.0,
+            custom_bgs: Vec::new(),
         }
     }
 }
@@ -453,24 +457,43 @@ fn parse_prefs_config(content: &str) -> UiPrefs {
             prefs.rounded_corners = parse_bool(val, prefs.rounded_corners);
         } else if let Some(val) = line.strip_prefix("ui_scale=") {
             prefs.ui_scale = parse_ui_scale(val);
+        } else if let Some(val) = line.strip_prefix("custom_bg=") {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() && prefs.custom_bgs.len() < MAX_CUSTOM_BGS {
+                let decoded = percent_encoding::percent_decode_str(trimmed)
+                    .decode_utf8_lossy()
+                    .into_owned();
+                if !decoded.is_empty() {
+                    let path = PathBuf::from(decoded);
+                    if !prefs.custom_bgs.contains(&path) {
+                        prefs.custom_bgs.push(path);
+                    }
+                }
+            }
         }
     }
     prefs
 }
 
-fn format_prefs_config(prefs: UiPrefs) -> String {
+fn format_prefs_config(prefs: &UiPrefs) -> String {
     let scale = if prefs.ui_scale.is_finite() {
         prefs.ui_scale.clamp(0.75, 1.75)
     } else {
         1.0
     };
-    format!(
+    let mut out = format!(
         "theme={}\nsystem_tray={}\nkeep_running_on_close={}\nrounded_corners={}\nui_scale={scale:.2}\n",
         prefs.theme.as_str(),
         prefs.system_tray,
         prefs.keep_running_on_close,
         prefs.rounded_corners,
-    )
+    );
+    for path in prefs.custom_bgs.iter().take(MAX_CUSTOM_BGS) {
+        let lossy = path.to_string_lossy();
+        let encoded = percent_encoding::utf8_percent_encode(&lossy, PATH_ENCODE_SET);
+        out.push_str(&format!("custom_bg={encoded}\n"));
+    }
+    out
 }
 
 pub fn load_prefs() -> UiPrefs {
@@ -482,7 +505,7 @@ pub fn load_prefs() -> UiPrefs {
         .unwrap_or_default()
 }
 
-pub fn save_prefs(prefs: UiPrefs) {
+pub fn save_prefs(prefs: &UiPrefs) {
     let Some(path) = config_path() else {
         return;
     };
@@ -517,10 +540,14 @@ mod tests {
             keep_running_on_close: false,
             rounded_corners: false,
             ui_scale: 1.25,
+            custom_bgs: vec![
+                PathBuf::from("/home/user/My Pics/desk 100%.png"),
+                PathBuf::from("/home/user/café.webp"),
+            ],
         };
-        assert_eq!(parse_prefs_config(&format_prefs_config(custom)), custom);
+        assert_eq!(parse_prefs_config(&format_prefs_config(&custom)), custom);
         assert_eq!(
-            parse_prefs_config(&format_prefs_config(UiPrefs::default())),
+            parse_prefs_config(&format_prefs_config(&UiPrefs::default())),
             UiPrefs::default()
         );
         // Backwards compatibility with older theme-only config files.
