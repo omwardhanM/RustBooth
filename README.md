@@ -20,7 +20,7 @@ RustBooth sits between your physical webcam and your video-call apps (Chrome, Ch
 - **Easy on Battery & CPU**: Your physical webcam (and its LED) stays completely off until you turn on **Preview** or a video call actually uses the virtual camera.
 - **Background Effects**: Smooth background blur (`0–100%`), 4 solid color presets plus a custom color picker, and 4 built-in photo backdrops (`Office`, `Home`, `Studio`, `Nature`) or your own image with its own independent blur slider.
 - **Simple Controls**: Clean `Background`, `Camera`, `Settings`, and `About` tabs with **Light** and **Dark** themes, mirror/flip switches, adjustable **UI Scale** (`75%–175%`), optional rounded window corners, and a **system tray** icon with a live status dot.
-- **Lightweight & Portable**: Ships as a single ~21 MB AppImage with no bloated runtime bundled. Place an empty `ui.conf` beside the AppImage to keep settings portable; otherwise they are saved in your standard config folder.
+- **Lightweight & Portable**: Ships as a single ~21 MB AppImage with no bloated runtime bundled. Place an empty `rustbooth.conf` beside the AppImage to keep settings portable; otherwise they are saved in your standard config folder.
 - **Works with Any Webcam Ratio**: Automatically preserves framing for 16:9, 4:3, and other camera aspect ratios.
 
 ## Supported Formats
@@ -47,7 +47,7 @@ Prebuilt AppImages are published on [GitHub Releases](https://github.com/omwardh
   ```
 - **Automatic updates (`zsync`)**: Starting with `v1.0.2`, AppImages embed GitHub Releases `zsync` metadata so **[Gear Lever](https://flathub.org/apps/it.mijorus.gearlever)**, **AppImageUpdate**, and **AppImageLauncher** can check for and apply delta updates automatically.
 - **Adding a custom background**: Drag and drop an image onto the window, click the dropzone to browse, or press `Ctrl+V` after copying an image file or path.
-- **Portable mode**: Place an empty `ui.conf` next to the `.AppImage` or `rustbooth` binary to keep preferences alongside it.
+- **Portable mode**: Place an empty `rustbooth.conf` next to the `.AppImage` or `rustbooth` binary to keep preferences alongside it.
 - **Verify download**: `sha256sum -c SHA256SUMS.txt --ignore-missing`
 - **CLI & headless mode**: Run `rustbooth --help` (`-h`) or `rustbooth --version` (`-V`, `-v`). You can also run without a window using `--headless`.
 

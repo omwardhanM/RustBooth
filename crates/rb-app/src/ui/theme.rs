@@ -348,7 +348,7 @@ pub fn apply_visuals(ctx: &egui::Context, p: &Palette) {
     });
 }
 
-const PORTABLE_CONFIG_FILE: &str = "ui.conf";
+const PORTABLE_CONFIG_FILE: &str = "rustbooth.conf";
 
 fn config_path() -> Option<PathBuf> {
     let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
@@ -356,8 +356,8 @@ fn config_path() -> Option<PathBuf> {
     resolve_config_path_from(appimage.as_deref(), exe.as_deref())
 }
 
-/// Checks for a sibling `ui.conf` beside `$APPIMAGE` or the binary (portable mode)
-/// before falling back to `$XDG_CONFIG_HOME/rustbooth/ui.conf`.
+/// Checks for a sibling `rustbooth.conf` beside `$APPIMAGE` or the binary (portable mode)
+/// before falling back to `$XDG_CONFIG_HOME/rustbooth/rustbooth.conf`.
 fn resolve_config_path_from(
     appimage_path: Option<&Path>,
     exe_path: Option<&Path>,
@@ -397,7 +397,7 @@ fn resolve_config_path_from(
     )
 }
 
-/// Persisted lightweight UI preferences stored in `ui.conf` (portable or XDG config dir).
+/// Persisted lightweight UI preferences stored in `rustbooth.conf` (portable or XDG config dir).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiPrefs {
     pub theme: ThemeMode,
