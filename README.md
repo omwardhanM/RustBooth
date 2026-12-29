@@ -19,7 +19,8 @@ RustBooth sits between your physical webcam and your video-call apps (Chrome, Ch
 - **Private & Local**: Everything runs on your computer — no accounts, no cloud, and no video frames ever leave your device.
 - **Easy on Battery & CPU**: Your physical webcam (and its LED) stays completely off until you turn on **Preview** or a video call actually uses the virtual camera.
 - **Background Effects**: Smooth background blur (`0–100%`), 4 solid color presets plus a custom color picker, and 4 built-in photo backdrops (`Office`, `Home`, `Studio`, `Nature`) or your own image with its own independent blur slider.
-- **Simple Controls**: Clean `Background`, `Camera`, `Settings`, and `About` tabs with **Light** and **Dark** themes, mirror/flip switches, adjustable **UI Scale** (`75%–175%`), optional rounded window corners, and a **system tray** icon with a live status dot.
+- **Color & Lighting**: Real-time **Radiance** (balanced brightness + contrast lift), **Brightness**, **Contrast**, **Saturation**, and **Warmth** sliders with 4 one-click presets (`Natural`, `Bright`, `Warm`, `B&W`).
+- **Simple Controls**: Clean `Background`, `Color`, `Camera`, `Settings`, and `About` tabs with **Light** and **Dark** themes, mirror/flip switches, adjustable **UI Scale** (`75%–175%`), optional rounded window corners, and a **system tray** icon with a live status dot.
 - **Lightweight & Portable**: Ships as a single ~21 MB AppImage with no bloated runtime bundled. Place an empty `rustbooth.conf` beside the AppImage to keep settings portable; otherwise they are saved in your standard config folder.
 - **Works with Any Webcam Ratio**: Automatically preserves framing for 16:9, 4:3, and other camera aspect ratios.
 

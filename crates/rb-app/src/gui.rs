@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use rb_core::{PixelFormat, SinkState};
-use rb_fx::{BgImage, BgMode, FxSettings, SegViewMode, SOLID_COLOR_PRESETS};
+use rb_fx::{BgImage, BgMode, ColorSettings, FxSettings, SegViewMode, SOLID_COLOR_PRESETS};
 
 use crate::bg_loader::{
     downsample_cover_rgba, downsample_rgba, load_image_file, load_preset_image, BgPreset, THUMB_H,
@@ -19,8 +19,9 @@ use crate::ui::titlebar::{self, WINDOW_CORNER_RADIUS};
 use crate::ui::widgets::{
     self, card_heading, chiseled_button, color_swatch_card, custom_thumb_tile, dashed_dropzone,
     disclosure_row, error_banner, helper_text, inset_panel, paint_dashed_rect, paint_dot_grid,
-    preset_thumb_tile, segmented_tabs, static_tag, status_badge, surface_card, tactile_slider_pct,
-    toggle_switch, BadgeTone, ButtonSize, ButtonVariant,
+    preset_thumb_tile, segmented_tabs, static_tag, status_badge, surface_card,
+    tactile_slider_bipolar, tactile_slider_pct, toggle_switch, BadgeTone, ButtonSize,
+    ButtonVariant,
 };
 use crate::ui::Tab;
 
@@ -38,6 +39,48 @@ const BG_MODES: &[(BgMode, &str)] = &[
     (BgMode::Blur, "Blur"),
     (BgMode::Color, "Color"),
     (BgMode::Image, "Image"),
+];
+const COLOR_PRESETS: &[(&str, ColorSettings)] = &[
+    (
+        "Natural",
+        ColorSettings {
+            radiance: 0,
+            brightness: 0,
+            contrast: 0,
+            saturation: 0,
+            warmth: 0,
+        },
+    ),
+    (
+        "Bright",
+        ColorSettings {
+            radiance: 45,
+            brightness: 10,
+            contrast: 10,
+            saturation: 0,
+            warmth: 0,
+        },
+    ),
+    (
+        "Warm",
+        ColorSettings {
+            radiance: 25,
+            brightness: 0,
+            contrast: 0,
+            saturation: 10,
+            warmth: 35,
+        },
+    ),
+    (
+        "B&W",
+        ColorSettings {
+            radiance: 0,
+            brightness: 0,
+            contrast: 20,
+            saturation: -100,
+            warmth: 0,
+        },
+    ),
 ];
 
 /// End-user GUI for RustBooth following `ui_design.md` (Tactile Utility Aesthetic).
@@ -1024,6 +1067,92 @@ impl RustBoothApp {
         }
     }
 
+    fn render_color_tab(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let mut fx = self.engine.fx_settings();
+        let mut changed = false;
+
+        surface_card(ui, p, |ui| {
+            card_heading(ui, p, "Quick Looks");
+            ui.add_space(2.0);
+            helper_text(ui, p, "One-click lighting and tone presets.");
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                for &(label, preset) in COLOR_PRESETS {
+                    let active = fx.color == preset;
+                    if chiseled_button(
+                        ui,
+                        p,
+                        label,
+                        if active {
+                            ButtonVariant::Primary
+                        } else {
+                            ButtonVariant::Secondary
+                        },
+                        ButtonSize::Compact,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        fx.color = preset;
+                        changed = true;
+                    }
+                }
+            });
+        });
+
+        ui.add_space(10.0);
+
+        surface_card(ui, p, |ui| {
+            ui.horizontal(|ui| {
+                card_heading(ui, p, "Color & Lighting");
+                if !fx.color.is_identity() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if chiseled_button(
+                            ui,
+                            p,
+                            "Reset",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Compact,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            fx.color = ColorSettings::default();
+                            changed = true;
+                        }
+                    });
+                }
+            });
+            ui.add_space(2.0);
+            helper_text(
+                ui,
+                p,
+                "Fine-tune tone, brightness, and color. Double-click any slider to reset.",
+            );
+            ui.add_space(12.0);
+
+            changed |= unipolar_color_row(
+                ui,
+                p,
+                "Radiance",
+                Some("Balanced brightness and contrast boost."),
+                &mut fx.color.radiance,
+            );
+            ui.add_space(10.0);
+            changed |= bipolar_color_row(ui, p, "Brightness", &mut fx.color.brightness);
+            ui.add_space(10.0);
+            changed |= bipolar_color_row(ui, p, "Contrast", &mut fx.color.contrast);
+            ui.add_space(10.0);
+            changed |= bipolar_color_row(ui, p, "Saturation", &mut fx.color.saturation);
+            ui.add_space(10.0);
+            changed |= bipolar_color_row(ui, p, "Warmth", &mut fx.color.warmth);
+        });
+
+        if changed {
+            self.engine.set_fx_settings(fx);
+        }
+    }
+
     fn render_camera_tab(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let running = self.engine.is_running();
         let capturing = self.engine.is_capturing();
@@ -1334,9 +1463,9 @@ impl RustBoothApp {
                 ui,
                 p,
                 if can_reset {
-                    "Reset background mode, blur strengths, solid color, mirror, and flip back to defaults."
+                    "Reset background mode, blur strengths, solid color, color adjustments, mirror, and flip back to defaults."
                 } else {
-                    "All background and framing controls are currently at their default values."
+                    "All background, color, and framing controls are currently at their default values."
                 },
             );
         });
@@ -1606,7 +1735,7 @@ impl eframe::App for RustBoothApp {
                             let avail_w = content_w;
 
                             match self.active_tab {
-                                Tab::Background | Tab::Camera => {
+                                Tab::Background | Tab::Color | Tab::Camera => {
                                     if avail_w >= TWO_COL_MIN_WIDTH {
                                         let gap = 14.0;
                                         let right_w = (avail_w * 0.37).clamp(320.0, 420.0).floor();
@@ -1646,6 +1775,7 @@ impl eframe::App for RustBoothApp {
                                                         ui.set_max_width(right_w);
                                                         let scroll_id = match self.active_tab {
                                                             Tab::Background => "scroll_bg",
+                                                            Tab::Color => "scroll_color",
                                                             Tab::Camera => "scroll_cam",
                                                             _ => "scroll_other",
                                                         };
@@ -1663,6 +1793,11 @@ impl eframe::App for RustBoothApp {
                                                                             &ctx,
                                                                             p,
                                                                             drag_hovering,
+                                                                        );
+                                                                    }
+                                                                    Tab::Color => {
+                                                                        self.render_color_tab(
+                                                                            ui, p,
                                                                         );
                                                                     }
                                                                     Tab::Camera => {
@@ -1701,6 +1836,9 @@ impl eframe::App for RustBoothApp {
                                                             p,
                                                             drag_hovering,
                                                         );
+                                                    }
+                                                    Tab::Color => {
+                                                        self.render_color_tab(ui, p);
                                                     }
                                                     Tab::Camera => {
                                                         self.render_camera_tab(ui, p);
@@ -1846,9 +1984,102 @@ fn parse_pasted_image_paths(raw: &str) -> Vec<PathBuf> {
     out
 }
 
+fn unipolar_color_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    label: &str,
+    hint: Option<&str>,
+    val: &mut u8,
+) -> bool {
+    let mut changed = false;
+    ui.push_id(label, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(label)
+                    .font(sans_font(13.5))
+                    .color(p.text_primary),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                static_tag(ui, p, &format!("{val}%"));
+                if *val != 0
+                    && chiseled_button(
+                        ui,
+                        p,
+                        "Reset",
+                        ButtonVariant::Secondary,
+                        ButtonSize::Compact,
+                        true,
+                    )
+                    .clicked()
+                {
+                    *val = 0;
+                    changed = true;
+                }
+            });
+        });
+        if let Some(hint) = hint {
+            ui.add_space(1.0);
+            helper_text(ui, p, hint);
+        }
+        ui.add_space(4.0);
+        if tactile_slider_pct(ui, p, val) {
+            changed = true;
+        }
+    });
+    changed
+}
+
+fn bipolar_color_row(ui: &mut egui::Ui, p: &Palette, label: &str, val: &mut i8) -> bool {
+    let mut changed = false;
+    ui.push_id(label, |ui| {
+        let formatted = if *val > 0 {
+            format!("+{val}")
+        } else {
+            format!("{val}")
+        };
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(label)
+                    .font(sans_font(13.5))
+                    .color(p.text_primary),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                static_tag(ui, p, &formatted);
+                if *val != 0
+                    && chiseled_button(
+                        ui,
+                        p,
+                        "Reset",
+                        ButtonVariant::Secondary,
+                        ButtonSize::Compact,
+                        true,
+                    )
+                    .clicked()
+                {
+                    *val = 0;
+                    changed = true;
+                }
+            });
+        });
+        ui.add_space(4.0);
+        if tactile_slider_bipolar(ui, p, val) {
+            changed = true;
+        }
+    });
+    changed
+}
+
 fn active_effect_label(fx: &FxSettings, bg_label: Option<&str>) -> String {
-    match fx.bg_mode {
-        BgMode::None => "Original".into(),
+    let color_active = !fx.color.is_identity();
+    if fx.bg_mode == BgMode::None {
+        return if color_active {
+            "Color".into()
+        } else {
+            "Original".into()
+        };
+    }
+    let base = match fx.bg_mode {
+        BgMode::None => unreachable!(),
         BgMode::Blur => {
             let pct = ((fx.blur_strength as u32 * 100 + 127) / 255) as u8;
             format!("Blur {pct}%")
@@ -1872,6 +2103,11 @@ fn active_effect_label(fx: &FxSettings, bg_label: Option<&str>) -> String {
                 name
             }
         }
+    };
+    if color_active {
+        format!("{base} · Color")
+    } else {
+        base
     }
 }
 
@@ -2119,6 +2355,49 @@ mod tests {
             bg_image_blur: 64,
             ..Default::default()
         }));
+        assert!(has_non_default_fx(&FxSettings {
+            color: ColorSettings {
+                radiance: 30,
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+        assert!(has_non_default_fx(&FxSettings {
+            color: ColorSettings {
+                saturation: -50,
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+    }
+
+    #[test]
+    fn active_effect_label_includes_color() {
+        let base = FxSettings::default();
+        assert_eq!(active_effect_label(&base, None), "Original");
+
+        let color_only = FxSettings {
+            color: ColorSettings {
+                radiance: 40,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(active_effect_label(&color_only, None), "Color");
+
+        let blur_and_color = FxSettings {
+            bg_mode: BgMode::Blur,
+            blur_strength: 128,
+            color: ColorSettings {
+                saturation: -100,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            active_effect_label(&blur_and_color, None),
+            "Blur 50% · Color"
+        );
     }
 
     #[test]

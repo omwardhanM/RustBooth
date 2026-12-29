@@ -541,62 +541,29 @@ impl Engine {
                             BgMode::Color => true,
                             BgMode::Image => bg_shared.seq() != 0,
                         };
-                    if !needs_mask {
-                        return;
-                    }
-                    let Some(mask) = mask_handle
-                        .as_ref()
-                        .and_then(|h| h.read().ok().and_then(|g| g.clone()))
-                    else {
-                        return;
-                    };
-                    let rect = mask.content_rect.as_tuple();
-                    let (fw, fh) = (frame.width as usize, frame.height as usize);
-                    let (mw, mh) = (mask.width as usize, mask.height as usize);
-                    if apply_debug {
-                        out_fx.apply_seg_view_in_place(
-                            &mut frame.data,
-                            fw,
-                            fh,
-                            &mask.data,
-                            mw,
-                            mh,
-                            rect,
-                            s.seg_view,
-                        );
-                    } else {
-                        match s.bg_mode {
-                            BgMode::None => {}
-                            BgMode::Blur => out_fx.apply_blur_in_place(
-                                &mut frame.data,
-                                fw,
-                                fh,
-                                &mask.data,
-                                mw,
-                                mh,
-                                rect,
-                                mask.seq,
-                                s.blur_strength_f32(),
-                            ),
-                            BgMode::Color => out_fx.apply_bg_color_in_place(
-                                &mut frame.data,
-                                fw,
-                                fh,
-                                &mask.data,
-                                mw,
-                                mh,
-                                rect,
-                                mask.seq,
-                                s.bg_color,
-                            ),
-                            BgMode::Image => {
-                                let seq = bg_shared.seq();
-                                if seq != cached_bg_seq {
-                                    cached_bg = bg_shared.get();
-                                    cached_bg_seq = seq;
-                                }
-                                if let Some(img) = &cached_bg {
-                                    out_fx.apply_bg_image_in_place(
+                    if needs_mask {
+                        if let Some(mask) = mask_handle
+                            .as_ref()
+                            .and_then(|h| h.read().ok().and_then(|g| g.clone()))
+                        {
+                            let rect = mask.content_rect.as_tuple();
+                            let (fw, fh) = (frame.width as usize, frame.height as usize);
+                            let (mw, mh) = (mask.width as usize, mask.height as usize);
+                            if apply_debug {
+                                out_fx.apply_seg_view_in_place(
+                                    &mut frame.data,
+                                    fw,
+                                    fh,
+                                    &mask.data,
+                                    mw,
+                                    mh,
+                                    rect,
+                                    s.seg_view,
+                                );
+                            } else {
+                                match s.bg_mode {
+                                    BgMode::None => {}
+                                    BgMode::Blur => out_fx.apply_blur_in_place(
                                         &mut frame.data,
                                         fw,
                                         fh,
@@ -605,12 +572,47 @@ impl Engine {
                                         mh,
                                         rect,
                                         mask.seq,
-                                        img,
-                                        s.bg_image_blur,
-                                    );
+                                        s.blur_strength_f32(),
+                                    ),
+                                    BgMode::Color => out_fx.apply_bg_color_in_place(
+                                        &mut frame.data,
+                                        fw,
+                                        fh,
+                                        &mask.data,
+                                        mw,
+                                        mh,
+                                        rect,
+                                        mask.seq,
+                                        s.bg_color,
+                                    ),
+                                    BgMode::Image => {
+                                        let seq = bg_shared.seq();
+                                        if seq != cached_bg_seq {
+                                            cached_bg = bg_shared.get();
+                                            cached_bg_seq = seq;
+                                        }
+                                        if let Some(img) = &cached_bg {
+                                            out_fx.apply_bg_image_in_place(
+                                                &mut frame.data,
+                                                fw,
+                                                fh,
+                                                &mask.data,
+                                                mw,
+                                                mh,
+                                                rect,
+                                                mask.seq,
+                                                img,
+                                                s.bg_image_blur,
+                                            );
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
+                    if !apply_debug && !s.color.is_identity() {
+                        let (fw, fh) = (frame.width as usize, frame.height as usize);
+                        out_fx.apply_color_grade_in_place(&mut frame.data, fw, fh, s.color);
                     }
                 },
             ) {

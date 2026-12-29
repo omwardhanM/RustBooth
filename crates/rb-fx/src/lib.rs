@@ -1,10 +1,13 @@
 mod bg;
 mod blur;
+mod color_grade;
 mod mask_refine;
 
 use bg::BgReplacer;
 pub use bg::{BgImage, BgMode, SharedBgImage, SOLID_COLOR_PRESETS};
 use blur::BackgroundBlur;
+use color_grade::ColorGrader;
+pub use color_grade::ColorSettings;
 use mask_refine::MaskRefiner;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -95,6 +98,9 @@ pub struct FxSettings {
     pub bg_image_blur: u8,
     /// Solid background replacement color (`RGB8`).
     pub bg_color: [u8; 3],
+    /// Single-pass whole-frame color grading settings (`Radiance`, `Brightness`, `Contrast`,
+    /// `Saturation`, `Warmth`).
+    pub color: ColorSettings,
 }
 
 impl Default for FxSettings {
@@ -108,6 +114,13 @@ impl Default for FxSettings {
             blur_strength: 0,
             bg_image_blur: 0,
             bg_color: SOLID_COLOR_PRESETS[0].1,
+            color: ColorSettings {
+                radiance: 0,
+                brightness: 0,
+                contrast: 0,
+                saturation: 0,
+                warmth: 0,
+            },
         }
     }
 }
@@ -152,30 +165,51 @@ impl FxSettings {
                 ((bits >> BG_G_SHIFT) & 0xFF) as u8,
                 ((bits >> BG_B_SHIFT) & 0xFF) as u8,
             ],
+            color: ColorSettings {
+                radiance: 0,
+                brightness: 0,
+                contrast: 0,
+                saturation: 0,
+                warmth: 0,
+            },
         }
     }
 }
 
 /// Lock-free handle shared between the GUI thread and capture/processing thread.
 #[derive(Clone, Default)]
-pub struct SharedFxSettings(Arc<AtomicU64>);
+pub struct SharedFxSettings(Arc<SharedFxState>);
+
+#[derive(Default)]
+struct SharedFxState {
+    base: AtomicU64,
+    color: AtomicU64,
+}
 
 impl SharedFxSettings {
     pub fn new(initial: FxSettings) -> Self {
-        Self(Arc::new(AtomicU64::new(initial.to_bits())))
+        Self(Arc::new(SharedFxState {
+            base: AtomicU64::new(initial.to_bits()),
+            color: AtomicU64::new(initial.color.to_bits()),
+        }))
     }
 
     pub fn load(&self) -> FxSettings {
-        FxSettings::from_bits(self.0.load(Ordering::Relaxed))
+        let mut s = FxSettings::from_bits(self.0.base.load(Ordering::Relaxed));
+        s.color = ColorSettings::from_bits(self.0.color.load(Ordering::Relaxed));
+        s
     }
 
     pub fn store(&self, settings: FxSettings) {
-        self.0.store(settings.to_bits(), Ordering::Relaxed);
+        self.0.base.store(settings.to_bits(), Ordering::Relaxed);
+        self.0
+            .color
+            .store(settings.color.to_bits(), Ordering::Relaxed);
     }
 }
 
 /// Stateful frame-effects processor with cached fast guided-filter mask LUT,
-/// Dual Kawase background blur, and cover-fit background replacement.
+/// Dual Kawase background blur, cover-fit background replacement, and LUT color grading.
 #[derive(Default)]
 pub struct FxPipeline {
     lut_key: (usize, usize, usize, usize, usize, usize, usize, usize),
@@ -184,6 +218,7 @@ pub struct FxPipeline {
     refiner: MaskRefiner,
     blur: BackgroundBlur,
     bg: BgReplacer,
+    grader: ColorGrader,
 }
 
 impl FxPipeline {
@@ -429,6 +464,17 @@ impl FxPipeline {
         );
     }
 
+    /// Applies single-pass LUT color grading and fixed-point Rec.709 saturation in place.
+    pub fn apply_color_grade_in_place(
+        &mut self,
+        rgba: &mut [u8],
+        frame_w: usize,
+        frame_h: usize,
+        settings: ColorSettings,
+    ) {
+        self.grader.apply_in_place(rgba, frame_w, frame_h, settings);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn ensure_luts(
         &mut self,
@@ -598,6 +644,13 @@ mod tests {
             blur_strength: 165,
             bg_image_blur: 92,
             bg_color: [0x2B, 0x4C, 0x7E],
+            color: ColorSettings {
+                radiance: 65,
+                brightness: -40,
+                contrast: 85,
+                saturation: -100,
+                warmth: 35,
+            },
         };
         let shared = SharedFxSettings::new(s);
         assert_eq!(shared.load(), s);
@@ -610,6 +663,13 @@ mod tests {
             blur_strength: 0,
             bg_image_blur: 210,
             bg_color: [0xE8, 0xDF, 0xD3],
+            color: ColorSettings {
+                radiance: 100,
+                brightness: 100,
+                contrast: -100,
+                saturation: 100,
+                warmth: -100,
+            },
         };
         shared.store(next);
         assert_eq!(shared.load(), next);

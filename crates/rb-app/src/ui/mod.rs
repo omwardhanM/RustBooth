@@ -7,6 +7,7 @@ pub mod widgets;
 pub enum Tab {
     #[default]
     Background,
+    Color,
     Camera,
     Settings,
     About,
@@ -15,6 +16,7 @@ pub enum Tab {
 impl Tab {
     pub const ALL: &'static [(Tab, &'static str)] = &[
         (Self::Background, "Background"),
+        (Self::Color, "Color"),
         (Self::Camera, "Camera"),
         (Self::Settings, "Settings"),
         (Self::About, "About"),

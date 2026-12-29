@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use rb_core::VideoMode;
-use rb_fx::{BgMode, FxSettings, SegViewMode, SOLID_COLOR_PRESETS};
+use rb_fx::{BgMode, ColorSettings, FxSettings, SegViewMode, SOLID_COLOR_PRESETS};
 
 use crate::bg_loader::BgPreset;
 use crate::engine::Engine;
@@ -32,6 +32,20 @@ struct CliArgs {
     bg_color: Option<[u8; 3]>,
     bg_preset: Option<BgPreset>,
     bg_image: Option<PathBuf>,
+    color: ColorSettings,
+}
+
+fn next_signed_pct<I: Iterator<Item = String>>(args: &mut I, flag: &str) -> Result<i8> {
+    let val = args
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))?;
+    let n = val
+        .parse::<i8>()
+        .map_err(|_| anyhow::anyhow!("invalid integer for {flag}: {val}"))?;
+    if !(-100..=100).contains(&n) {
+        anyhow::bail!("{flag} must be in -100..=100 (got {n})");
+    }
+    Ok(n)
 }
 
 fn next_value<I: Iterator<Item = String>>(args: &mut I, flag: &str) -> Result<String> {
@@ -74,6 +88,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliArgs> {
         bg_color: None,
         bg_preset: None,
         bg_image: None,
+        color: ColorSettings::default(),
     };
     let mut args = iter.into_iter();
     while let Some(arg) = args.next() {
@@ -118,6 +133,20 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliArgs> {
                 let val = next_value(&mut args, "--bg-image")?;
                 parsed.bg_image = Some(PathBuf::from(val));
             }
+            "--radiance" => {
+                let val = next_value(&mut args, "--radiance")?;
+                let pct = val
+                    .parse::<u8>()
+                    .map_err(|_| anyhow::anyhow!("invalid integer for --radiance: {val}"))?;
+                if pct > 100 {
+                    anyhow::bail!("--radiance must be in 0..=100 (got {pct})");
+                }
+                parsed.color.radiance = pct;
+            }
+            "--brightness" => parsed.color.brightness = next_signed_pct(&mut args, "--brightness")?,
+            "--contrast" => parsed.color.contrast = next_signed_pct(&mut args, "--contrast")?,
+            "--saturation" => parsed.color.saturation = next_signed_pct(&mut args, "--saturation")?,
+            "--warmth" => parsed.color.warmth = next_signed_pct(&mut args, "--warmth")?,
             "--duration" => {
                 let val = next_value(&mut args, "--duration")?;
                 let secs = val
@@ -144,7 +173,7 @@ fn main() -> Result<()> {
     let cli = parse_args(std::env::args().skip(1))?;
     if cli.help {
         println!(
-            "rustbooth {}\n\nUsage: rustbooth [OPTIONS]\n\n  --device <PATH>       Select physical camera (e.g. /dev/video0)\n  --mirror              Mirror video horizontally\n  --flip                Flip video vertically\n  --seg                 Enable RVM FP16 segmentation\n  --seg-view <MODE>     Debug view (off|mask|overlay|cutout); implies --seg\n  --blur <0..=100>      Enable background blur strength (%); implies --seg\n  --bg-color <RRGGBB>   Solid background color (e.g. 1e222a); implies --seg\n  --bg-preset <NAME>    Preset backdrop (office|home|studio|nature); implies --seg\n  --bg-image <PATH>     Custom background image (PNG/JPEG/WebP); implies --seg\n  --headless            Run without GUI window\n  --duration <SECS>     Stop headless mode after SECS seconds\n  --smoke-test          Verify PipeWire registration without webcam\n  -V, --version         Print version\n  -h, --help            Print help",
+            "rustbooth {}\n\nUsage: rustbooth [OPTIONS]\n\n  --device <PATH>         Select physical camera (e.g. /dev/video0)\n  --mirror                Mirror video horizontally\n  --flip                  Flip video vertically\n  --seg                   Enable RVM FP16 segmentation\n  --seg-view <MODE>       Debug view (off|mask|overlay|cutout); implies --seg\n  --blur <0..=100>        Enable background blur strength (%); implies --seg\n  --bg-color <RRGGBB>     Solid background color (e.g. 1e222a); implies --seg\n  --bg-preset <NAME>      Preset backdrop (office|home|studio|nature); implies --seg\n  --bg-image <PATH>       Custom background image (PNG/JPEG/WebP); implies --seg\n  --radiance <0..=100>    Balanced brightness and contrast boost (%)\n  --brightness <-100..100> Adjust brightness\n  --contrast <-100..100>  Adjust contrast\n  --saturation <-100..100> Adjust saturation (-100 = grayscale)\n  --warmth <-100..100>    Adjust color temperature (negative = cooler)\n  --headless              Run without GUI window\n  --duration <SECS>       Stop headless mode after SECS seconds\n  --smoke-test            Verify PipeWire registration without webcam\n  -V, --version           Print version\n  -h, --help              Print help",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());
@@ -182,6 +211,7 @@ fn main() -> Result<()> {
         blur_strength,
         bg_image_blur,
         bg_color,
+        color: cli.color,
     };
 
     if cli.smoke_test {
@@ -470,6 +500,11 @@ mod tests {
         assert!(parse_args(["--bg-color".into(), "#12345".into()]).is_err());
         assert!(parse_args(["--bg-color".into(), "1234567".into()]).is_err());
         assert!(parse_args(["--bg-preset".into(), "mars".into()]).is_err());
+        assert!(parse_args(["--radiance".into(), "101".into()]).is_err());
+        assert!(parse_args(["--brightness".into(), "-101".into()]).is_err());
+        assert!(parse_args(["--contrast".into(), "101".into()]).is_err());
+        assert!(parse_args(["--saturation".into(), "abc".into()]).is_err());
+        assert!(parse_args(["--warmth".into()]).is_err());
         assert!(parse_args(["--bogus".into()]).is_err());
     }
 
@@ -510,6 +545,16 @@ mod tests {
             "office".into(),
             "--bg-image".into(),
             "/tmp/bg.webp".into(),
+            "--radiance".into(),
+            "45".into(),
+            "--brightness".into(),
+            "-20".into(),
+            "--contrast".into(),
+            "15".into(),
+            "--saturation".into(),
+            "-100".into(),
+            "--warmth".into(),
+            "30".into(),
         ])
         .unwrap();
         assert!(cli.headless);
@@ -523,6 +568,16 @@ mod tests {
         assert_eq!(cli.bg_color, Some([0x1E, 0x22, 0x2A]));
         assert_eq!(cli.bg_preset, Some(BgPreset::Office));
         assert_eq!(cli.bg_image, Some(PathBuf::from("/tmp/bg.webp")));
+        assert_eq!(
+            cli.color,
+            ColorSettings {
+                radiance: 45,
+                brightness: -20,
+                contrast: 15,
+                saturation: -100,
+                warmth: 30,
+            }
+        );
         assert!(parse_args(["-v".into()]).unwrap().version);
     }
 

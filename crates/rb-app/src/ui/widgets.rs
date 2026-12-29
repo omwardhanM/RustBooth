@@ -917,6 +917,88 @@ pub fn tactile_slider_pct(ui: &mut egui::Ui, p: &Palette, pct: &mut u8) -> bool 
     changed
 }
 
+/// Recessed bipolar tactile slider (`-100..=100`, center `0` tick, double-click resets to `0`).
+pub fn tactile_slider_bipolar(ui: &mut egui::Ui, p: &Palette, val: &mut i8) -> bool {
+    let desired = Vec2::new(ui.available_width().max(100.0), 26.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click_and_drag());
+    let mut changed = false;
+
+    let pad = 9.0;
+    let rail_l = rect.left() + pad;
+    let rail_r = rect.right() - pad;
+    let span = (rail_r - rail_l).max(1.0);
+    let mid_x = (rail_l + rail_r) * 0.5;
+
+    if resp.double_clicked() {
+        if *val != 0 {
+            *val = 0;
+            changed = true;
+        }
+    } else if (resp.clicked() || resp.dragged()) && rect.width() > 0.0 {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let t = ((pos.x - rail_l) / span).clamp(0.0, 1.0);
+            let next = ((t * 200.0) - 100.0).round().clamp(-100.0, 100.0) as i8;
+            if next != *val {
+                *val = next;
+                changed = true;
+            }
+        }
+    }
+
+    if ui.is_rect_visible(rect) {
+        let cy = rect.center().y;
+        let rail = Rect::from_min_max(Pos2::new(rail_l, cy - 3.0), Pos2::new(rail_r, cy + 3.0));
+        let t = ((*val as f32 + 100.0) / 200.0).clamp(0.0, 1.0);
+        let knob_x = rail_l + span * t;
+        let active_l = mid_x.min(knob_x);
+        let active_r = mid_x.max(knob_x);
+        let active =
+            Rect::from_min_max(Pos2::new(active_l, cy - 3.0), Pos2::new(active_r, cy + 3.0));
+
+        let painter = ui.painter();
+        painter.rect(
+            rail,
+            CornerRadius::same(3),
+            p.bg_inset,
+            Stroke::new(1.0, p.border_strong),
+            StrokeKind::Inside,
+        );
+        if active.width() > 1.0 {
+            painter.rect_filled(active, CornerRadius::same(3), p.accent_primary);
+        }
+        // Center zero notch
+        painter.line_segment(
+            [Pos2::new(mid_x, cy - 6.0), Pos2::new(mid_x, cy + 6.0)],
+            Stroke::new(1.0, p.border_strong),
+        );
+
+        let knob_col = if resp.is_pointer_button_down_on() {
+            p.bg_surface_active
+        } else if resp.hovered() {
+            p.bg_surface_hover
+        } else {
+            p.bg_surface
+        };
+        let knob_border = if resp.hovered() || resp.is_pointer_button_down_on() {
+            p.accent_primary
+        } else {
+            p.border_strong
+        };
+        painter.circle(
+            Pos2::new(knob_x, cy),
+            8.0,
+            knob_col,
+            Stroke::new(1.5, knob_border),
+        );
+        painter.circle_filled(Pos2::new(knob_x, cy), 2.5, p.accent_primary);
+    }
+
+    let _ = resp
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Double-click to reset to 0");
+    changed
+}
+
 /// Selectable solid-color preset swatch card with hex mono readout.
 pub fn color_swatch_card(
     ui: &mut egui::Ui,
