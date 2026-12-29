@@ -147,6 +147,7 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliArgs> {
             "--contrast" => parsed.color.contrast = next_signed_pct(&mut args, "--contrast")?,
             "--saturation" => parsed.color.saturation = next_signed_pct(&mut args, "--saturation")?,
             "--warmth" => parsed.color.warmth = next_signed_pct(&mut args, "--warmth")?,
+            "--color-apply-bg" => parsed.color.apply_to_bg = true,
             "--duration" => {
                 let val = next_value(&mut args, "--duration")?;
                 let secs = val
@@ -173,7 +174,7 @@ fn main() -> Result<()> {
     let cli = parse_args(std::env::args().skip(1))?;
     if cli.help {
         println!(
-            "rustbooth {}\n\nUsage: rustbooth [OPTIONS]\n\n  --device <PATH>         Select physical camera (e.g. /dev/video0)\n  --mirror                Mirror video horizontally\n  --flip                  Flip video vertically\n  --seg                   Enable RVM FP16 segmentation\n  --seg-view <MODE>       Debug view (off|mask|overlay|cutout); implies --seg\n  --blur <0..=100>        Enable background blur strength (%); implies --seg\n  --bg-color <RRGGBB>     Solid background color (e.g. 1e222a); implies --seg\n  --bg-preset <NAME>      Preset backdrop (office|home|studio|nature); implies --seg\n  --bg-image <PATH>       Custom background image (PNG/JPEG/WebP); implies --seg\n  --radiance <0..=100>    Balanced brightness and contrast boost (%)\n  --brightness <-100..100> Adjust brightness\n  --contrast <-100..100>  Adjust contrast\n  --saturation <-100..100> Adjust saturation (-100 = grayscale)\n  --warmth <-100..100>    Adjust color temperature (negative = cooler)\n  --headless              Run without GUI window\n  --duration <SECS>       Stop headless mode after SECS seconds\n  --smoke-test            Verify PipeWire registration without webcam\n  -V, --version           Print version\n  -h, --help              Print help",
+            "rustbooth {}\n\nUsage: rustbooth [OPTIONS]\n\n  --device <PATH>         Select physical camera (e.g. /dev/video0)\n  --mirror                Mirror video horizontally\n  --flip                  Flip video vertically\n  --seg                   Enable RVM FP16 segmentation\n  --seg-view <MODE>       Debug view (off|mask|overlay|cutout); implies --seg\n  --blur <0..=100>        Enable background blur strength (%); implies --seg\n  --bg-color <RRGGBB>     Solid background color (e.g. 1e222a); implies --seg\n  --bg-preset <NAME>      Preset backdrop (office|home|studio|nature); implies --seg\n  --bg-image <PATH>       Custom background image (PNG/JPEG/WebP); implies --seg\n  --radiance <0..=100>    Balanced brightness and contrast boost (%)\n  --brightness <-100..100> Adjust brightness\n  --contrast <-100..100>  Adjust contrast\n  --saturation <-100..100> Adjust saturation (-100 = grayscale)\n  --warmth <-100..100>    Adjust color temperature (negative = cooler)\n  --color-apply-bg        Also apply color adjustments to the background\n  --headless              Run without GUI window\n  --duration <SECS>       Stop headless mode after SECS seconds\n  --smoke-test            Verify PipeWire registration without webcam\n  -V, --version           Print version\n  -h, --help              Print help",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());
@@ -201,7 +202,10 @@ fn main() -> Result<()> {
     } else {
         (BgMode::None, 0, 0, SOLID_COLOR_PRESETS[0].1)
     };
-    let initial_seg = cli.seg || cli.seg_view != SegViewMode::Off || bg_mode != BgMode::None;
+    let initial_seg = cli.seg
+        || cli.seg_view != SegViewMode::Off
+        || bg_mode != BgMode::None
+        || (!cli.color.is_identity() && !cli.color.apply_to_bg);
     let initial_fx = FxSettings {
         mirror: cli.mirror,
         flip_vertical: cli.flip_vertical,
@@ -555,6 +559,7 @@ mod tests {
             "-100".into(),
             "--warmth".into(),
             "30".into(),
+            "--color-apply-bg".into(),
         ])
         .unwrap();
         assert!(cli.headless);
@@ -576,6 +581,7 @@ mod tests {
                 contrast: 15,
                 saturation: -100,
                 warmth: 30,
+                apply_to_bg: true,
             }
         );
         assert!(parse_args(["-v".into()]).unwrap().version);

@@ -49,6 +49,7 @@ const COLOR_PRESETS: &[(&str, ColorSettings)] = &[
             contrast: 0,
             saturation: 0,
             warmth: 0,
+            apply_to_bg: false,
         },
     ),
     (
@@ -59,6 +60,7 @@ const COLOR_PRESETS: &[(&str, ColorSettings)] = &[
             contrast: 10,
             saturation: 0,
             warmth: 0,
+            apply_to_bg: false,
         },
     ),
     (
@@ -69,6 +71,7 @@ const COLOR_PRESETS: &[(&str, ColorSettings)] = &[
             contrast: 0,
             saturation: 10,
             warmth: 35,
+            apply_to_bg: false,
         },
     ),
     (
@@ -79,6 +82,7 @@ const COLOR_PRESETS: &[(&str, ColorSettings)] = &[
             contrast: 20,
             saturation: -100,
             warmth: 0,
+            apply_to_bg: false,
         },
     ),
 ];
@@ -487,23 +491,18 @@ impl RustBoothApp {
         fx.seg_view = SegViewMode::Off;
         fx.apply_seg_to_output = false;
         match mode {
-            BgMode::None => {
-                self.engine.set_seg_enabled(false);
-            }
+            BgMode::None => {}
             BgMode::Blur => {
                 if fx.blur_strength == 0 {
                     fx.blur_strength = 128;
                 }
-                self.engine.set_seg_enabled(true);
             }
-            BgMode::Color => {
-                self.engine.set_seg_enabled(true);
-            }
+            BgMode::Color => {}
             BgMode::Image => {
                 self.engine.ensure_bg_image_loaded();
-                self.engine.set_seg_enabled(true);
             }
         }
+        self.engine.set_seg_enabled(seg_needed_for_fx(&fx));
         self.engine.set_fx_settings(fx);
     }
 
@@ -786,13 +785,18 @@ impl RustBoothApp {
 
         match fx.bg_mode {
             BgMode::None => {
+                let person_only_color = !fx.color.is_identity() && !fx.color.apply_to_bg;
                 surface_card(ui, p, |ui| {
                     card_heading(ui, p, "Original Background");
                     ui.add_space(4.0);
                     helper_text(
                         ui,
                         p,
-                        "Your camera feed is sent without background effects. Smart cutout pauses automatically while turned off.",
+                        if person_only_color {
+                            "Your camera feed is sent without background effects. Smart cutout stays active for person-only color grading."
+                        } else {
+                            "Your camera feed is sent without background effects. Smart cutout pauses automatically while turned off."
+                        },
                     );
                 });
             }
@@ -1078,7 +1082,7 @@ impl RustBoothApp {
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 for &(label, preset) in COLOR_PRESETS {
-                    let active = fx.color == preset;
+                    let active = same_color_sliders(fx.color, preset);
                     if chiseled_button(
                         ui,
                         p,
@@ -1093,7 +1097,11 @@ impl RustBoothApp {
                     )
                     .clicked()
                     {
-                        fx.color = preset;
+                        let apply_to_bg = fx.color.apply_to_bg;
+                        fx.color = ColorSettings {
+                            apply_to_bg,
+                            ..preset
+                        };
                         changed = true;
                     }
                 }
@@ -1117,7 +1125,11 @@ impl RustBoothApp {
                         )
                         .clicked()
                         {
-                            fx.color = ColorSettings::default();
+                            let apply_to_bg = fx.color.apply_to_bg;
+                            fx.color = ColorSettings {
+                                apply_to_bg,
+                                ..ColorSettings::default()
+                            };
                             changed = true;
                         }
                     });
@@ -1129,6 +1141,28 @@ impl RustBoothApp {
                 p,
                 "Fine-tune tone, brightness, and color. Double-click any slider to reset.",
             );
+            ui.add_space(10.0);
+
+            inset_panel(ui, p, Margin::symmetric(12, 9), |ui| {
+                changed |= toggle_switch(
+                    ui,
+                    p,
+                    &mut fx.color.apply_to_bg,
+                    "Apply to background",
+                    true,
+                )
+                .changed();
+                ui.add_space(3.0);
+                helper_text(
+                    ui,
+                    p,
+                    if fx.color.apply_to_bg {
+                        "Color adjustments apply to both you and the background."
+                    } else {
+                        "Off by default — background, blur, and backdrops keep their original colors."
+                    },
+                );
+            });
             ui.add_space(12.0);
 
             changed |= unipolar_color_row(
@@ -1149,6 +1183,7 @@ impl RustBoothApp {
         });
 
         if changed {
+            self.engine.set_seg_enabled(seg_needed_for_fx(&fx));
             self.engine.set_fx_settings(fx);
         }
     }
@@ -1251,7 +1286,7 @@ impl RustBoothApp {
 
             let (pw_label, pw_tone) = friendly_pipewire_status(running, &status.pipewire);
             let (lb_label, lb_tone) = friendly_loopback_status(&status.v4l2loopback);
-            let (cutout_label, cutout_tone) = friendly_cutout_status(fx.bg_mode, &seg_stats.status);
+            let (cutout_label, cutout_tone) = friendly_cutout_status(&fx, &seg_stats.status);
             let res_label = if capturing && self.preview_dims.0 > 0 {
                 format!("{}×{}", self.preview_dims.0, self.preview_dims.1)
             } else if running {
@@ -2274,8 +2309,20 @@ fn friendly_loopback_status(state: &SinkState) -> (&'static str, BadgeTone) {
     }
 }
 
-fn friendly_cutout_status(bg_mode: BgMode, seg_status: &str) -> (&'static str, BadgeTone) {
-    if bg_mode == BgMode::None {
+fn seg_needed_for_fx(fx: &FxSettings) -> bool {
+    fx.bg_mode != BgMode::None || (!fx.color.is_identity() && !fx.color.apply_to_bg)
+}
+
+fn same_color_sliders(a: ColorSettings, b: ColorSettings) -> bool {
+    a.radiance == b.radiance
+        && a.brightness == b.brightness
+        && a.contrast == b.contrast
+        && a.saturation == b.saturation
+        && a.warmth == b.warmth
+}
+
+fn friendly_cutout_status(fx: &FxSettings, seg_status: &str) -> (&'static str, BadgeTone) {
+    if !seg_needed_for_fx(fx) {
         return ("Off", BadgeTone::Neutral);
     }
     let lower = seg_status.to_ascii_lowercase();
@@ -2330,12 +2377,45 @@ mod tests {
             ("Active", BadgeTone::Success)
         );
         assert_eq!(
-            friendly_cutout_status(BgMode::None, "Running"),
+            friendly_cutout_status(&FxSettings::default(), "Running"),
             ("Off", BadgeTone::Neutral)
         );
         assert_eq!(
-            friendly_cutout_status(BgMode::Blur, "Running"),
+            friendly_cutout_status(
+                &FxSettings {
+                    bg_mode: BgMode::Blur,
+                    ..Default::default()
+                },
+                "Running"
+            ),
             ("Active", BadgeTone::Success)
+        );
+        assert_eq!(
+            friendly_cutout_status(
+                &FxSettings {
+                    color: ColorSettings {
+                        radiance: 35,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                "Running"
+            ),
+            ("Active", BadgeTone::Success)
+        );
+        assert_eq!(
+            friendly_cutout_status(
+                &FxSettings {
+                    color: ColorSettings {
+                        radiance: 35,
+                        apply_to_bg: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                "Running"
+            ),
+            ("Off", BadgeTone::Neutral)
         );
     }
 

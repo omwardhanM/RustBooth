@@ -120,6 +120,7 @@ impl Default for FxSettings {
                 contrast: 0,
                 saturation: 0,
                 warmth: 0,
+                apply_to_bg: false,
             },
         }
     }
@@ -171,6 +172,7 @@ impl FxSettings {
                 contrast: 0,
                 saturation: 0,
                 warmth: 0,
+                apply_to_bg: false,
             },
         }
     }
@@ -475,6 +477,49 @@ impl FxPipeline {
         self.grader.apply_in_place(rgba, frame_w, frame_h, settings);
     }
 
+    /// Grades only the foreground person using the refined mask already computed for this
+    /// frame (avoids re-evaluating the guided filter on a blurred or replaced background).
+    pub fn apply_color_grade_cached_mask_in_place(
+        &mut self,
+        rgba: &mut [u8],
+        frame_w: usize,
+        frame_h: usize,
+        settings: ColorSettings,
+    ) {
+        let lut = self.refiner.current_lut();
+        self.grader
+            .apply_masked_in_place(rgba, frame_w, frame_h, settings, lut);
+    }
+
+    /// Refines `mask` against the live ungraded frame's luma and grades only the foreground
+    /// person in place (used when no background effect ran earlier on this frame).
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_color_grade_with_mask_in_place(
+        &mut self,
+        rgba: &mut [u8],
+        frame_w: usize,
+        frame_h: usize,
+        mask: &[f32],
+        mask_w: usize,
+        mask_h: usize,
+        content_rect: (usize, usize, usize, usize),
+        mask_seq: u64,
+        settings: ColorSettings,
+    ) {
+        let lut = self.refiner.refine(
+            rgba,
+            frame_w,
+            frame_h,
+            mask,
+            mask_w,
+            mask_h,
+            content_rect,
+            mask_seq,
+        );
+        self.grader
+            .apply_masked_in_place(rgba, frame_w, frame_h, settings, lut);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn ensure_luts(
         &mut self,
@@ -650,6 +695,7 @@ mod tests {
                 contrast: 85,
                 saturation: -100,
                 warmth: 35,
+                apply_to_bg: true,
             },
         };
         let shared = SharedFxSettings::new(s);
@@ -669,6 +715,7 @@ mod tests {
                 contrast: -100,
                 saturation: 100,
                 warmth: -100,
+                apply_to_bg: false,
             },
         };
         shared.store(next);

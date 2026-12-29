@@ -317,6 +317,10 @@ impl MaskRefiner {
             }
         }
     }
+
+    pub(crate) fn current_lut(&self) -> &[u8] {
+        &self.lut
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

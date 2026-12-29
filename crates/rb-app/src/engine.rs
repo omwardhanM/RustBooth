@@ -534,36 +534,43 @@ impl Engine {
                 move |frame| {
                     let s = fx_out.load();
                     let apply_debug = s.apply_seg_to_output && s.seg_view != SegViewMode::Off;
-                    let needs_mask = apply_debug
-                        || match s.bg_mode {
-                            BgMode::None => false,
-                            BgMode::Blur => s.blur_strength > 0,
-                            BgMode::Color => true,
-                            BgMode::Image => bg_shared.seq() != 0,
-                        };
-                    if needs_mask {
-                        if let Some(mask) = mask_handle
+                    let color_active = !apply_debug && !s.color.is_identity();
+                    let color_needs_mask = color_active && !s.color.apply_to_bg;
+                    let bg_needs_mask = match s.bg_mode {
+                        BgMode::None => false,
+                        BgMode::Blur => s.blur_strength > 0,
+                        BgMode::Color => true,
+                        BgMode::Image => bg_shared.seq() != 0,
+                    };
+                    let needs_mask = apply_debug || bg_needs_mask || color_needs_mask;
+                    let mask_opt = if needs_mask {
+                        mask_handle
                             .as_ref()
                             .and_then(|h| h.read().ok().and_then(|g| g.clone()))
-                        {
-                            let rect = mask.content_rect.as_tuple();
-                            let (fw, fh) = (frame.width as usize, frame.height as usize);
-                            let (mw, mh) = (mask.width as usize, mask.height as usize);
-                            if apply_debug {
-                                out_fx.apply_seg_view_in_place(
-                                    &mut frame.data,
-                                    fw,
-                                    fh,
-                                    &mask.data,
-                                    mw,
-                                    mh,
-                                    rect,
-                                    s.seg_view,
-                                );
-                            } else {
-                                match s.bg_mode {
-                                    BgMode::None => {}
-                                    BgMode::Blur => out_fx.apply_blur_in_place(
+                    } else {
+                        None
+                    };
+                    let mut bg_refined = false;
+                    let (fw, fh) = (frame.width as usize, frame.height as usize);
+                    if let Some(mask) = &mask_opt {
+                        let rect = mask.content_rect.as_tuple();
+                        let (mw, mh) = (mask.width as usize, mask.height as usize);
+                        if apply_debug {
+                            out_fx.apply_seg_view_in_place(
+                                &mut frame.data,
+                                fw,
+                                fh,
+                                &mask.data,
+                                mw,
+                                mh,
+                                rect,
+                                s.seg_view,
+                            );
+                        } else {
+                            match s.bg_mode {
+                                BgMode::None => {}
+                                BgMode::Blur => {
+                                    out_fx.apply_blur_in_place(
                                         &mut frame.data,
                                         fw,
                                         fh,
@@ -573,8 +580,11 @@ impl Engine {
                                         rect,
                                         mask.seq,
                                         s.blur_strength_f32(),
-                                    ),
-                                    BgMode::Color => out_fx.apply_bg_color_in_place(
+                                    );
+                                    bg_refined = s.blur_strength > 0;
+                                }
+                                BgMode::Color => {
+                                    out_fx.apply_bg_color_in_place(
                                         &mut frame.data,
                                         fw,
                                         fh,
@@ -584,35 +594,57 @@ impl Engine {
                                         rect,
                                         mask.seq,
                                         s.bg_color,
-                                    ),
-                                    BgMode::Image => {
-                                        let seq = bg_shared.seq();
-                                        if seq != cached_bg_seq {
-                                            cached_bg = bg_shared.get();
-                                            cached_bg_seq = seq;
-                                        }
-                                        if let Some(img) = &cached_bg {
-                                            out_fx.apply_bg_image_in_place(
-                                                &mut frame.data,
-                                                fw,
-                                                fh,
-                                                &mask.data,
-                                                mw,
-                                                mh,
-                                                rect,
-                                                mask.seq,
-                                                img,
-                                                s.bg_image_blur,
-                                            );
-                                        }
+                                    );
+                                    bg_refined = true;
+                                }
+                                BgMode::Image => {
+                                    let seq = bg_shared.seq();
+                                    if seq != cached_bg_seq {
+                                        cached_bg = bg_shared.get();
+                                        cached_bg_seq = seq;
+                                    }
+                                    if let Some(img) = &cached_bg {
+                                        out_fx.apply_bg_image_in_place(
+                                            &mut frame.data,
+                                            fw,
+                                            fh,
+                                            &mask.data,
+                                            mw,
+                                            mh,
+                                            rect,
+                                            mask.seq,
+                                            img,
+                                            s.bg_image_blur,
+                                        );
+                                        bg_refined = true;
                                     }
                                 }
                             }
                         }
                     }
-                    if !apply_debug && !s.color.is_identity() {
-                        let (fw, fh) = (frame.width as usize, frame.height as usize);
-                        out_fx.apply_color_grade_in_place(&mut frame.data, fw, fh, s.color);
+                    if color_active {
+                        if s.color.apply_to_bg {
+                            out_fx.apply_color_grade_in_place(&mut frame.data, fw, fh, s.color);
+                        } else if bg_refined {
+                            out_fx.apply_color_grade_cached_mask_in_place(
+                                &mut frame.data,
+                                fw,
+                                fh,
+                                s.color,
+                            );
+                        } else if let Some(mask) = &mask_opt {
+                            out_fx.apply_color_grade_with_mask_in_place(
+                                &mut frame.data,
+                                fw,
+                                fh,
+                                &mask.data,
+                                mask.width as usize,
+                                mask.height as usize,
+                                mask.content_rect.as_tuple(),
+                                mask.seq,
+                                s.color,
+                            );
+                        }
                     }
                 },
             ) {

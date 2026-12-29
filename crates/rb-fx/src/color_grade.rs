@@ -1,11 +1,14 @@
+use crate::mask_refine::blend_u8;
+
 const RAD_SHIFT: u64 = 0;
 const BRI_SHIFT: u64 = 8;
 const CON_SHIFT: u64 = 16;
 const SAT_SHIFT: u64 = 24;
 const WARM_SHIFT: u64 = 32;
+const APPLY_BG_BIT: u64 = 1 << 40;
 
 /// Lock-free color-grading parameters applied in a single pass after background compositing.
-/// Default (`all zero`) is an exact no-op identity fast path.
+/// Default (`all zero`, `apply_to_bg = false`) is an exact no-op identity fast path.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ColorSettings {
     /// Balanced brightness + contrast boost (`0..=100%`).
@@ -18,6 +21,9 @@ pub struct ColorSettings {
     pub saturation: i8,
     /// Color temperature / warmth shift (`-100..=100`; positive = warmer).
     pub warmth: i8,
+    /// When `false` (default), color adjustments only affect the foreground person
+    /// and leave the background / blur / backdrop untouched.
+    pub apply_to_bg: bool,
 }
 
 impl ColorSettings {
@@ -40,6 +46,7 @@ impl ColorSettings {
             contrast: clamp_i8(self.contrast),
             saturation: clamp_i8(self.saturation),
             warmth: clamp_i8(self.warmth),
+            apply_to_bg: self.apply_to_bg,
         }
     }
 
@@ -50,6 +57,7 @@ impl ColorSettings {
             | ((s.contrast as u8 as u64) << CON_SHIFT)
             | ((s.saturation as u8 as u64) << SAT_SHIFT)
             | ((s.warmth as u8 as u64) << WARM_SHIFT)
+            | (if s.apply_to_bg { APPLY_BG_BIT } else { 0 })
     }
 
     pub(crate) const fn from_bits(bits: u64) -> Self {
@@ -59,6 +67,7 @@ impl ColorSettings {
             contrast: ((bits >> CON_SHIFT) & 0xFF) as u8 as i8,
             saturation: ((bits >> SAT_SHIFT) & 0xFF) as u8 as i8,
             warmth: ((bits >> WARM_SHIFT) & 0xFF) as u8 as i8,
+            apply_to_bg: bits & APPLY_BG_BIT != 0,
         }
         .clamped()
     }
@@ -139,6 +148,79 @@ impl ColorGrader {
                 px[0] = (y + (((r - y) * sat_q8) >> 8)).clamp(0, 255) as u8;
                 px[1] = (y + (((g - y) * sat_q8) >> 8)).clamp(0, 255) as u8;
                 px[2] = (y + (((b - y) * sat_q8) >> 8)).clamp(0, 255) as u8;
+            }
+        }
+    }
+
+    /// Grades only foreground pixels according to `mask_lut` (`0 = background`, `255 = person`),
+    /// leaving pure background pixels completely untouched and smoothly blending edges.
+    pub fn apply_masked_in_place(
+        &mut self,
+        rgba: &mut [u8],
+        width: usize,
+        height: usize,
+        settings: ColorSettings,
+        mask_lut: &[u8],
+    ) {
+        let s = settings.clamped();
+        if s.is_identity() || width == 0 || height == 0 {
+            return;
+        }
+        let count = width
+            .saturating_mul(height)
+            .min(rgba.len() / 4)
+            .min(mask_lut.len());
+        if count == 0 {
+            return;
+        }
+
+        self.ensure_luts(s.radiance, s.brightness, s.contrast, s.warmth);
+        let lr = &self.lut_r;
+        let lg = &self.lut_g;
+        let lb = &self.lut_b;
+        let pixels = &mut rgba[..count * 4];
+        let masks = &mask_lut[..count];
+
+        if s.saturation == 0 {
+            for (px, &m) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(masks.iter()) {
+                if m == 0 {
+                    continue;
+                }
+                let gr = lr[px[0] as usize];
+                let gg = lg[px[1] as usize];
+                let gb = lb[px[2] as usize];
+                if m == 255 {
+                    px[0] = gr;
+                    px[1] = gg;
+                    px[2] = gb;
+                } else {
+                    px[0] = blend_u8(px[0], gr, m);
+                    px[1] = blend_u8(px[1], gg, m);
+                    px[2] = blend_u8(px[2], gb, m);
+                }
+            }
+        } else {
+            let sat_q8 = ((1.0 + s.saturation as f32 / 100.0) * 256.0).round() as i32;
+            for (px, &m) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(masks.iter()) {
+                if m == 0 {
+                    continue;
+                }
+                let r = lr[px[0] as usize] as i32;
+                let g = lg[px[1] as usize] as i32;
+                let b = lb[px[2] as usize] as i32;
+                let y = (54 * r + 183 * g + 19 * b) >> 8;
+                let gr = (y + (((r - y) * sat_q8) >> 8)).clamp(0, 255) as u8;
+                let gg = (y + (((g - y) * sat_q8) >> 8)).clamp(0, 255) as u8;
+                let gb = (y + (((b - y) * sat_q8) >> 8)).clamp(0, 255) as u8;
+                if m == 255 {
+                    px[0] = gr;
+                    px[1] = gg;
+                    px[2] = gb;
+                } else {
+                    px[0] = blend_u8(px[0], gr, m);
+                    px[1] = blend_u8(px[1], gg, m);
+                    px[2] = blend_u8(px[2], gb, m);
+                }
             }
         }
     }
@@ -294,6 +376,41 @@ mod tests {
     }
 
     #[test]
+    fn masked_grade_preserves_bg_and_grades_fg_and_edges() {
+        let mut grader = ColorGrader::default();
+        let orig = [220, 40, 90, 255].repeat(3);
+        let mask = [0u8, 128u8, 255u8];
+
+        // Pure LUT path (saturation == 0)
+        let mut lut_buf = orig.clone();
+        let s_lut = ColorSettings {
+            radiance: 80,
+            ..Default::default()
+        };
+        grader.apply_masked_in_place(&mut lut_buf, 3, 1, s_lut, &mask);
+        assert_eq!(&lut_buf[0..4], &orig[0..4], "bg must stay exact");
+        assert_ne!(&lut_buf[8..12], &orig[8..12], "fg must be graded");
+        let mut ref_full = orig[0..4].to_vec();
+        grader.apply_in_place(&mut ref_full, 1, 1, s_lut);
+        assert_eq!(&lut_buf[8..12], &ref_full[0..4]);
+        for c in 0..3 {
+            assert_eq!(lut_buf[4 + c], blend_u8(orig[4 + c], ref_full[c], 128));
+        }
+
+        // Saturation path (saturation == -100)
+        let mut sat_buf = orig.clone();
+        let s_sat = ColorSettings {
+            saturation: -100,
+            ..Default::default()
+        };
+        grader.apply_masked_in_place(&mut sat_buf, 3, 1, s_sat, &mask);
+        assert_eq!(&sat_buf[0..4], &orig[0..4], "bg must stay in color");
+        assert_eq!(sat_buf[8], sat_buf[9], "fg must be grayscale");
+        assert_eq!(sat_buf[9], sat_buf[10], "fg must be grayscale");
+        assert_ne!(sat_buf[4], sat_buf[5], "edge pixel blends color and B&W");
+    }
+
+    #[test]
     fn extreme_values_stay_in_bounds_without_panic() {
         let mut grader = ColorGrader::default();
         let mut buf = vec![0, 127, 255, 255, 255, 0, 10, 255];
@@ -304,6 +421,7 @@ mod tests {
                 contrast: 127,
                 saturation: 127,
                 warmth: 127,
+                apply_to_bg: true,
             },
             ColorSettings {
                 radiance: 0,
@@ -311,12 +429,14 @@ mod tests {
                 contrast: -127,
                 saturation: -127,
                 warmth: -127,
+                apply_to_bg: false,
             },
         ] {
             let bits = s.to_bits();
             let round = ColorSettings::from_bits(bits);
             assert!(round.radiance <= 100);
             assert!((-100..=100).contains(&round.brightness));
+            assert_eq!(round.apply_to_bg, s.apply_to_bg);
             grader.apply_in_place(&mut buf, 2, 1, s);
         }
         grader.apply_in_place(&mut [], 0, 0, ColorSettings::default());
@@ -341,6 +461,7 @@ mod tests {
             contrast: 15,
             saturation: 20,
             warmth: 15,
+            apply_to_bg: true,
         };
         grader.apply_in_place(&mut buf, 1280, 720, settings);
         let start = std::time::Instant::now();
