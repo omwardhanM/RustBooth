@@ -16,7 +16,19 @@ const MIN_GF_DIM: usize = 8;
 /// the **live** frame's luma so edges stay crisp between ~19 Hz RVM updates on a 30 fps stream.
 #[derive(Default)]
 pub(crate) struct MaskRefiner {
-    coef_key: (u64, usize, usize, usize, usize, usize, usize, usize, usize),
+    coef_key: (
+        u64,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        bool,
+        bool,
+    ),
     low_w: usize,
     low_h: usize,
     p_low: Vec<f32>,
@@ -31,11 +43,24 @@ pub(crate) struct MaskRefiner {
     a_low: Vec<f32>,
     b_low: Vec<f32>,
     ab_low: Vec<[f32; 2]>,
+    /// Per-cell classification over `(lw, lh)`: `0` = guaranteed bg, `255` = guaranteed fg, `1` = mixed edge.
+    cell_state: Vec<u8>,
     box_tmp: Vec<f32>,
     box_prefix: Vec<f32>,
     up_x_lut: Vec<(usize, usize, f32)>,
     up_y_lut: Vec<(usize, usize, f32)>,
-    low_lut_key: (usize, usize, usize, usize, usize, usize, usize, usize),
+    low_lut_key: (
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        bool,
+        bool,
+    ),
     low_mx_lut: Vec<(usize, usize, f32)>,
     low_my_lut: Vec<(usize, usize, f32)>,
     lut: Vec<u8>,
@@ -48,6 +73,8 @@ impl MaskRefiner {
     }
 
     /// Updates `self.lut` (`frame_w * frame_h`, `0 = background`, `255 = foreground`).
+    /// `flip_mask = (mirror_x, flip_y)` aligns an unflipped raw segmentation mask against
+    /// an already mirrored/flipped live frame at zero copy cost.
     /// Passing `mask_seq == 0` forces coefficient recomputation (used by unit tests).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn refine(
@@ -60,6 +87,7 @@ impl MaskRefiner {
         mask_h: usize,
         content_rect: (usize, usize, usize, usize),
         mask_seq: u64,
+        flip_mask: (bool, bool),
     ) -> &[u8] {
         let (cx, cy, cw, ch) = content_rect;
         let pixels = frame_w.saturating_mul(frame_h);
@@ -96,6 +124,7 @@ impl MaskRefiner {
                 eff_ch,
                 frame_w,
                 frame_h,
+                flip_mask,
                 &mut self.lut,
             );
             return &self.lut;
@@ -104,7 +133,17 @@ impl MaskRefiner {
         let lw = frame_w.div_ceil(GF_SUBSAMPLE).max(2);
         let lh = frame_h.div_ceil(GF_SUBSAMPLE).max(2);
         let key = (
-            mask_seq, frame_w, frame_h, mask_w, mask_h, cx, cy, eff_cw, eff_ch,
+            mask_seq,
+            frame_w,
+            frame_h,
+            mask_w,
+            mask_h,
+            cx,
+            cy,
+            eff_cw,
+            eff_ch,
+            flip_mask.0,
+            flip_mask.1,
         );
         let needs_coef =
             mask_seq == 0 || self.coef_key != key || self.low_w != lw || self.low_h != lh;
@@ -112,6 +151,7 @@ impl MaskRefiner {
         if needs_coef {
             self.recompute_coefficients(
                 rgba, frame_w, frame_h, mask, mask_w, mask_h, cx, cy, eff_cw, eff_ch, lw, lh,
+                flip_mask,
             );
             self.coef_key = key;
         }
@@ -135,6 +175,7 @@ impl MaskRefiner {
         ch: usize,
         lw: usize,
         lh: usize,
+        flip_mask: (bool, bool),
     ) {
         let n = lw * lh;
         if self.low_w != lw || self.low_h != lh {
@@ -152,6 +193,7 @@ impl MaskRefiner {
             self.a_low.resize(n, 0.0);
             self.b_low.resize(n, 0.0);
             self.ab_low.resize(n, [0.0; 2]);
+            self.cell_state.resize(n, 1);
             self.box_tmp.resize(n, 0.0);
         }
         if self.up_x_lut.len() != frame_w || self.up_y_lut.len() != frame_h {
@@ -159,11 +201,28 @@ impl MaskRefiner {
             self.up_y_lut = build_lut_region(0, lh, lh, frame_h);
         }
 
-        let low_key = (mask_w, mask_h, cx, cy, cw, ch, lw, lh);
+        let low_key = (
+            mask_w,
+            mask_h,
+            cx,
+            cy,
+            cw,
+            ch,
+            lw,
+            lh,
+            flip_mask.0,
+            flip_mask.1,
+        );
         if self.low_lut_key != low_key {
             self.low_lut_key = low_key;
             self.low_mx_lut = build_lut_region(cx, cw, mask_w, lw);
             self.low_my_lut = build_lut_region(cy, ch, mask_h, lh);
+            if flip_mask.0 {
+                self.low_mx_lut.reverse();
+            }
+            if flip_mask.1 {
+                self.low_my_lut.reverse();
+            }
         }
         let row_bytes = frame_w * 4;
 
@@ -283,6 +342,44 @@ impl MaskRefiner {
         {
             *dst = [a, b];
         }
+
+        // Classify each 2x2 corner cell over the entire possible luma range [0, 65280].
+        // Since `a * lum + b` is affine in `lum` and bilinear over the 4 corners, solid
+        // background (`0`) and foreground (`255`) interior tiles skip per-pixel live luma.
+        let eps = 1e-5_f32;
+        for y0 in 0..lh {
+            let y1 = (y0 + 1).min(lh - 1);
+            let r0 = y0 * lw;
+            let r1 = y1 * lw;
+            for x0 in 0..lw {
+                let x1 = (x0 + 1).min(lw - 1);
+                let corners = [
+                    self.ab_low[r0 + x0],
+                    self.ab_low[r0 + x1],
+                    self.ab_low[r1 + x0],
+                    self.ab_low[r1 + x1],
+                ];
+                let mut all_bg = true;
+                let mut all_fg = true;
+                for [a, b] in corners {
+                    let v0 = b;
+                    let v1 = a * 65280.0 + b;
+                    if v0 > -eps || v1 > -eps {
+                        all_bg = false;
+                    }
+                    if v0 < 1.0 + eps || v1 < 1.0 + eps {
+                        all_fg = false;
+                    }
+                }
+                self.cell_state[r0 + x0] = if all_bg {
+                    0
+                } else if all_fg {
+                    255
+                } else {
+                    1
+                };
+            }
+        }
     }
 
     fn apply_live_luma(&mut self, rgba: &[u8], frame_w: usize) {
@@ -293,6 +390,7 @@ impl MaskRefiner {
             let inv_fy = 1.0 - fy;
             let row0 = &self.ab_low[y0 * lw..(y0 + 1) * lw];
             let row1 = &self.ab_low[y1 * lw..(y1 + 1) * lw];
+            let states = &self.cell_state[y0 * lw..(y0 + 1) * lw];
             let srow = &rgba[y * row_bytes..(y + 1) * row_bytes];
             let drow = &mut self.lut[y * frame_w..(y + 1) * frame_w];
 
@@ -301,19 +399,26 @@ impl MaskRefiner {
                 .zip(srow.as_chunks::<4>().0.iter())
                 .zip(self.up_x_lut.iter())
             {
-                let ab00 = row0[x0];
-                let ab01 = row0[x1];
-                let ab10 = row1[x0];
-                let ab11 = row1[x1];
+                match states[x0] {
+                    0 => *out = 0,
+                    255 => *out = 255,
+                    _ => {
+                        let ab00 = row0[x0];
+                        let ab01 = row0[x1];
+                        let ab10 = row1[x0];
+                        let ab11 = row1[x1];
 
-                let a = (ab00[0] + (ab01[0] - ab00[0]) * fx) * inv_fy
-                    + (ab10[0] + (ab11[0] - ab10[0]) * fx) * fy;
-                let b = (ab00[1] + (ab01[1] - ab00[1]) * fx) * inv_fy
-                    + (ab10[1] + (ab11[1] - ab10[1]) * fx) * fy;
+                        let a = (ab00[0] + (ab01[0] - ab00[0]) * fx) * inv_fy
+                            + (ab10[0] + (ab11[0] - ab10[0]) * fx) * fy;
+                        let b = (ab00[1] + (ab01[1] - ab00[1]) * fx) * inv_fy
+                            + (ab10[1] + (ab11[1] - ab10[1]) * fx) * fy;
 
-                let lum = (77 * px[0] as u32 + 150 * px[1] as u32 + 29 * px[2] as u32) as f32;
-                let t = (a * lum + b).clamp(0.0, 1.0);
-                *out = (t * t * (3.0 - 2.0 * t) * 255.0) as u8;
+                        let lum =
+                            (77 * px[0] as u32 + 150 * px[1] as u32 + 29 * px[2] as u32) as f32;
+                        let t = (a * lum + b).clamp(0.0, 1.0);
+                        *out = (t * t * (3.0 - 2.0 * t) * 255.0) as u8;
+                    }
+                }
             }
         }
     }
@@ -334,10 +439,17 @@ fn rasterize_bilinear(
     ch: usize,
     frame_w: usize,
     frame_h: usize,
+    flip_mask: (bool, bool),
     out: &mut [u8],
 ) {
-    let x_lut = build_lut_region(cx, cw, mask_w, frame_w);
-    let y_lut = build_lut_region(cy, ch, mask_h, frame_h);
+    let mut x_lut = build_lut_region(cx, cw, mask_w, frame_w);
+    let mut y_lut = build_lut_region(cy, ch, mask_h, frame_h);
+    if flip_mask.0 {
+        x_lut.reverse();
+    }
+    if flip_mask.1 {
+        y_lut.reverse();
+    }
     for (y, &(y0, y1, fy)) in y_lut.iter().enumerate() {
         let inv_fy = 1.0 - fy;
         let mrow0 = &mask[y0 * mask_w..(y0 + 1) * mask_w];
@@ -438,13 +550,64 @@ mod tests {
             }
         }
         let mut refiner = MaskRefiner::new();
-        let lut = refiner.refine(&rgba, w, h, &mask, w, h, (0, 0, w, h), 1);
+        let lut = refiner
+            .refine(&rgba, w, h, &mask, w, h, (0, 0, w, h), 1, (false, false))
+            .to_vec();
         assert_eq!(lut[16 * w + 4], 0, "far background must be 0");
         assert_eq!(lut[16 * w + 60], 255, "far foreground must be 255");
         assert!(
             lut[16 * w + 30] < lut[16 * w + 33],
             "edge must transition sharply across x=32"
         );
+
+        // Verify solid-tile fast path matches exact brute-force evaluation bit-for-bit.
+        let lw = refiner.low_w;
+        for y in 0..h {
+            let (y0, y1, fy) = refiner.up_y_lut[y];
+            let inv_fy = 1.0 - fy;
+            for x in 0..w {
+                let (x0, x1, fx) = refiner.up_x_lut[x];
+                let ab00 = refiner.ab_low[y0 * lw + x0];
+                let ab01 = refiner.ab_low[y0 * lw + x1];
+                let ab10 = refiner.ab_low[y1 * lw + x0];
+                let ab11 = refiner.ab_low[y1 * lw + x1];
+                let a = (ab00[0] + (ab01[0] - ab00[0]) * fx) * inv_fy
+                    + (ab10[0] + (ab11[0] - ab10[0]) * fx) * fy;
+                let b = (ab00[1] + (ab01[1] - ab00[1]) * fx) * inv_fy
+                    + (ab10[1] + (ab11[1] - ab10[1]) * fx) * fy;
+                let idx = (y * w + x) * 4;
+                let lum = (77 * rgba[idx] as u32
+                    + 150 * rgba[idx + 1] as u32
+                    + 29 * rgba[idx + 2] as u32) as f32;
+                let t = (a * lum + b).clamp(0.0, 1.0);
+                let expected = (t * t * (3.0 - 2.0 * t) * 255.0) as u8;
+                assert_eq!(lut[y * w + x], expected, "mismatch at ({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn flip_mask_mirrors_and_flips_without_copy() {
+        let (w, h) = (16usize, 16usize);
+        let mut rgba = vec![0u8; w * h * 4];
+        let mut mask = vec![0.0f32; w * h];
+        // Foreground in top-left quadrant only.
+        for y in 0..h / 2 {
+            for x in 0..w / 2 {
+                mask[y * w + x] = 1.0;
+            }
+        }
+        let mut refiner = MaskRefiner::new();
+        // Flip horizontally + vertically => foreground moves to bottom-right quadrant.
+        for y in h / 2..h {
+            for x in w / 2..w {
+                let idx = (y * w + x) * 4;
+                rgba[idx..idx + 4].copy_from_slice(&[240, 240, 240, 255]);
+            }
+        }
+        let lut = refiner.refine(&rgba, w, h, &mask, w, h, (0, 0, w, h), 1, (true, true));
+        assert_eq!(lut[2 * w + 2], 0, "top-left must now be bg");
+        assert_eq!(lut[13 * w + 13], 255, "bottom-right must now be fg");
     }
 
     #[test]
@@ -452,7 +615,9 @@ mod tests {
         let rgba = vec![200, 100, 50, 255, 200, 100, 50, 255];
         let mask = [0.0f32, 1.0f32];
         let mut refiner = MaskRefiner::new();
-        let lut = refiner.refine(&rgba, 2, 1, &mask, 2, 1, (0, 0, 2, 1), 1);
+        let lut = refiner.refine(&rgba, 2, 1, &mask, 2, 1, (0, 0, 2, 1), 1, (false, false));
         assert_eq!(lut, &[0, 255]);
+        let lut_m = refiner.refine(&rgba, 2, 1, &mask, 2, 1, (0, 0, 2, 1), 2, (true, false));
+        assert_eq!(lut_m, &[255, 0]);
     }
 }

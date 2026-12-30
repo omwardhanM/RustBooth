@@ -214,7 +214,18 @@ impl SharedFxSettings {
 /// Dual Kawase background blur, cover-fit background replacement, and LUT color grading.
 #[derive(Default)]
 pub struct FxPipeline {
-    lut_key: (usize, usize, usize, usize, usize, usize, usize, usize),
+    lut_key: (
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        bool,
+        bool,
+    ),
     x_lut: Vec<(usize, usize, f32)>,
     y_lut: Vec<(usize, usize, f32)>,
     refiner: MaskRefiner,
@@ -294,6 +305,7 @@ impl FxPipeline {
         mask_h: usize,
         content_rect: (usize, usize, usize, usize),
         mode: SegViewMode,
+        flip_mask: (bool, bool),
     ) {
         let (cx, cy, cw, ch) = content_rect;
         if mode == SegViewMode::Off
@@ -312,7 +324,9 @@ impl FxPipeline {
         }
         let eff_cw = cw.min(mask_w - cx);
         let eff_ch = ch.min(mask_h - cy);
-        self.ensure_luts(mask_w, mask_h, cx, cy, eff_cw, eff_ch, frame_w, frame_h);
+        self.ensure_luts(
+            mask_w, mask_h, cx, cy, eff_cw, eff_ch, frame_w, frame_h, flip_mask,
+        );
         let row_bytes = frame_w * 4;
 
         for (y, &(y0, y1, fy)) in self.y_lut.iter().enumerate() {
@@ -385,6 +399,7 @@ impl FxPipeline {
         content_rect: (usize, usize, usize, usize),
         mask_seq: u64,
         strength: f32,
+        flip_mask: (bool, bool),
     ) {
         let lut = self.refiner.refine(
             rgba,
@@ -395,6 +410,7 @@ impl FxPipeline {
             mask_h,
             content_rect,
             mask_seq,
+            flip_mask,
         );
         self.blur
             .apply_in_place(rgba, frame_w, frame_h, lut, strength);
@@ -414,6 +430,7 @@ impl FxPipeline {
         content_rect: (usize, usize, usize, usize),
         mask_seq: u64,
         color: [u8; 3],
+        flip_mask: (bool, bool),
     ) {
         let lut = self.refiner.refine(
             rgba,
@@ -424,6 +441,7 @@ impl FxPipeline {
             mask_h,
             content_rect,
             mask_seq,
+            flip_mask,
         );
         self.bg
             .apply_color_in_place(rgba, frame_w, frame_h, lut, color);
@@ -444,6 +462,7 @@ impl FxPipeline {
         mask_seq: u64,
         bg_image: &BgImage,
         blur_strength: u8,
+        flip_mask: (bool, bool),
     ) {
         let lut = self.refiner.refine(
             rgba,
@@ -454,6 +473,7 @@ impl FxPipeline {
             mask_h,
             content_rect,
             mask_seq,
+            flip_mask,
         );
         self.bg.apply_image_in_place(
             rgba,
@@ -505,6 +525,7 @@ impl FxPipeline {
         content_rect: (usize, usize, usize, usize),
         mask_seq: u64,
         settings: ColorSettings,
+        flip_mask: (bool, bool),
     ) {
         let lut = self.refiner.refine(
             rgba,
@@ -515,6 +536,7 @@ impl FxPipeline {
             mask_h,
             content_rect,
             mask_seq,
+            flip_mask,
         );
         self.grader
             .apply_masked_in_place(rgba, frame_w, frame_h, settings, lut);
@@ -531,14 +553,32 @@ impl FxPipeline {
         ch: usize,
         dst_w: usize,
         dst_h: usize,
+        flip_mask: (bool, bool),
     ) {
-        let key = (mask_w, mask_h, cx, cy, cw, ch, dst_w, dst_h);
+        let key = (
+            mask_w,
+            mask_h,
+            cx,
+            cy,
+            cw,
+            ch,
+            dst_w,
+            dst_h,
+            flip_mask.0,
+            flip_mask.1,
+        );
         if self.lut_key == key {
             return;
         }
         self.lut_key = key;
         self.x_lut = build_lut_region(cx, cw, mask_w, dst_w);
         self.y_lut = build_lut_region(cy, ch, mask_h, dst_h);
+        if flip_mask.0 {
+            self.x_lut.reverse();
+        }
+        if flip_mask.1 {
+            self.y_lut.reverse();
+        }
     }
 }
 
@@ -737,6 +777,7 @@ mod tests {
             1,
             (0, 0, 2, 1),
             SegViewMode::Mask,
+            (false, false),
         );
         assert_eq!(&rgba[0..4], &[0, 0, 0, 255]);
         assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
@@ -751,6 +792,7 @@ mod tests {
             1,
             (0, 0, 2, 1),
             SegViewMode::Cutout,
+            (false, false),
         );
         assert_eq!(&rgba2[0..4], &[0, 0, 0, 255]);
         assert_eq!(&rgba2[4..8], &[200, 100, 50, 255]);
@@ -771,6 +813,7 @@ mod tests {
             1,
             (1, 0, 2, 1),
             SegViewMode::Mask,
+            (false, false),
         );
         assert_eq!(&rgba[0..4], &[63, 63, 63, 255]);
         assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
@@ -793,18 +836,62 @@ mod tests {
             // Blur (bg_mask=0 keeps blurred image valid; fg_mask=1 preserves original pixels)
             let orig = [200u8, 50, 90, 255].repeat(fw * fh);
             let mut blur_buf = orig.clone();
-            fx.apply_blur_in_place(&mut blur_buf, fw, fh, &mask, 8, 6, rect, 1, 0.7);
+            fx.apply_blur_in_place(
+                &mut blur_buf,
+                fw,
+                fh,
+                &mask,
+                8,
+                6,
+                rect,
+                1,
+                0.7,
+                (false, false),
+            );
             assert_eq!(blur_buf.len(), fw * fh * 4);
             let mut blur_fg = orig.clone();
-            fx.apply_blur_in_place(&mut blur_fg, fw, fh, &fg_mask, 8, 6, rect, 2, 0.7);
+            fx.apply_blur_in_place(
+                &mut blur_fg,
+                fw,
+                fh,
+                &fg_mask,
+                8,
+                6,
+                rect,
+                2,
+                0.7,
+                (false, false),
+            );
             assert_eq!(blur_fg, orig);
 
             // Solid color
             let mut col_bg = orig.clone();
-            fx.apply_bg_color_in_place(&mut col_bg, fw, fh, &mask, 8, 6, rect, 3, [10, 20, 30]);
+            fx.apply_bg_color_in_place(
+                &mut col_bg,
+                fw,
+                fh,
+                &mask,
+                8,
+                6,
+                rect,
+                3,
+                [10, 20, 30],
+                (false, false),
+            );
             assert_eq!(&col_bg[0..4], &[10, 20, 30, 255]);
             let mut col_fg = orig.clone();
-            fx.apply_bg_color_in_place(&mut col_fg, fw, fh, &fg_mask, 8, 6, rect, 4, [10, 20, 30]);
+            fx.apply_bg_color_in_place(
+                &mut col_fg,
+                fw,
+                fh,
+                &fg_mask,
+                8,
+                6,
+                rect,
+                4,
+                [10, 20, 30],
+                (false, false),
+            );
             assert_eq!(col_fg, orig);
 
             // Image backdrop (sharp and blurred)
@@ -821,6 +908,7 @@ mod tests {
                     5 + img_blur as u64,
                     &bg_img,
                     img_blur,
+                    (false, false),
                 );
                 assert_eq!(img_bg.len(), fw * fh * 4);
                 assert!(img_bg.as_chunks::<4>().0.iter().all(|px| px[3] == 255));

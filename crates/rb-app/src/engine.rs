@@ -12,7 +12,7 @@ use rb_fx::{
     BgImage, BgMode, FxPipeline, FxSettings, SegViewMode, SharedBgImage, SharedFxSettings,
 };
 use rb_output::{detect_loopback_device, OutputManager};
-use rb_segment::{SegMask, SegStats, SegmentWorker};
+use rb_segment::{PerfMode, SegFrameGate, SegMask, SegStats, SegmentWorker};
 
 use crate::bg_loader::{
     downsample_cover_rgba, load_image_file, load_preset_image, BgPreset, THUMB_H, THUMB_W,
@@ -36,7 +36,9 @@ pub struct Engine {
     cameras: Vec<CameraInfo>,
     selected_idx: usize,
     preview_enabled: bool,
+    window_visible: bool,
     preview_flag: Arc<AtomicBool>,
+    perf_mode: PerfMode,
     fx_settings: FxSettings,
     fx_shared: SharedFxSettings,
     shared_bg_image: SharedBgImage,
@@ -50,6 +52,7 @@ pub struct Engine {
     last_bg_error: Option<String>,
     seg_enabled: bool,
     seg_worker: Option<SegmentWorker>,
+    seg_gate: Option<Arc<SegFrameGate>>,
     seg_mask_handle: Option<Arc<RwLock<Option<Arc<SegMask>>>>>,
     capture: Option<CaptureWorker>,
     parked_seg_target: Option<OutputTarget>,
@@ -82,7 +85,9 @@ impl Engine {
             cameras,
             selected_idx,
             preview_enabled: false,
+            window_visible: true,
             preview_flag: Arc::new(AtomicBool::new(false)),
+            perf_mode: PerfMode::default(),
             fx_settings: initial_fx,
             fx_shared: SharedFxSettings::new(initial_fx),
             shared_bg_image: SharedBgImage::default(),
@@ -96,6 +101,7 @@ impl Engine {
             last_bg_error: None,
             seg_enabled: initial_seg_enabled,
             seg_worker: None,
+            seg_gate: None,
             seg_mask_handle: None,
             capture: None,
             parked_seg_target: None,
@@ -163,9 +169,35 @@ impl Engine {
             return;
         }
         self.preview_enabled = enabled;
-        self.preview_flag.store(enabled, Ordering::Release);
+        self.preview_flag
+            .store(enabled && self.window_visible, Ordering::Release);
         self.last_open_failure = None;
         self.sync_capture();
+    }
+
+    /// Pauses preview demand and frame copies while hidden to tray without altering the
+    /// user's `preview_enabled` toggle, so preview resumes seamlessly when reopened.
+    pub fn set_window_visible(&mut self, visible: bool) {
+        if self.window_visible == visible {
+            return;
+        }
+        self.window_visible = visible;
+        self.preview_flag
+            .store(self.preview_enabled && visible, Ordering::Release);
+        if visible {
+            self.last_open_failure = None;
+        }
+        self.sync_capture();
+    }
+
+    pub fn set_perf_mode(&mut self, mode: PerfMode) {
+        if self.perf_mode == mode {
+            return;
+        }
+        self.perf_mode = mode;
+        if let Some(worker) = &self.seg_worker {
+            worker.set_perf_mode(mode);
+        }
     }
 
     pub fn fx_settings(&self) -> FxSettings {
@@ -176,15 +208,8 @@ impl Engine {
         if self.fx_settings == settings {
             return;
         }
-        let geom_changed = self.fx_settings.mirror != settings.mirror
-            || self.fx_settings.flip_vertical != settings.flip_vertical;
         self.fx_settings = settings;
         self.fx_shared.store(settings);
-        if geom_changed {
-            if let Some(worker) = &self.seg_worker {
-                worker.request_reset();
-            }
-        }
     }
 
     pub fn set_seg_enabled(&mut self, enabled: bool) {
@@ -436,12 +461,19 @@ impl Engine {
         }
 
         let (seg_tx, seg_rx) = triple_buffer::<Frame>();
-        let seg_worker = SegmentWorker::start(seg_rx).inspect_err(|err| {
-            self.last_error = Some(err.clone());
-        })?;
+        let seg_worker =
+            SegmentWorker::start_with_mode(seg_rx, self.perf_mode).inspect_err(|err| {
+                self.last_error = Some(err.clone());
+            })?;
         seg_worker.set_enabled(self.seg_enabled);
         let seg_mask_handle = seg_worker.mask_handle();
-        let seg_target = OutputTarget::gated(seg_tx, seg_worker.needs_frames_flag());
+        let seg_gate = seg_worker.frame_gate();
+        let seg_notify_gate = Arc::clone(&seg_gate);
+        let seg_target = OutputTarget::gated_with_notify(
+            seg_tx,
+            seg_worker.needs_frames_flag(),
+            Arc::new(move || seg_notify_gate.on_frame_published()),
+        );
 
         let mut targets = Vec::with_capacity(3);
         if let Some(active) = outputs.pw_active_flag() {
@@ -452,8 +484,10 @@ impl Engine {
         }
         let preview_rx = if enable_preview {
             let (tx, rx) = triple_buffer::<Frame>();
-            self.preview_flag
-                .store(self.preview_enabled, Ordering::Release);
+            self.preview_flag.store(
+                self.preview_enabled && self.window_visible,
+                Ordering::Release,
+            );
             targets.push(OutputTarget::gated(tx, Arc::clone(&self.preview_flag)));
             Some(rx)
         } else {
@@ -462,6 +496,7 @@ impl Engine {
 
         self.outputs = Some(outputs);
         self.seg_worker = Some(seg_worker);
+        self.seg_gate = Some(seg_gate);
         self.seg_mask_handle = Some(seg_mask_handle);
         self.parked_seg_target = Some(seg_target);
         self.parked_targets = Some(targets);
@@ -491,7 +526,7 @@ impl Engine {
         if self.outputs.is_none() {
             return;
         }
-        let demand = self.preview_enabled || self.has_streaming_consumer();
+        let demand = (self.preview_enabled && self.window_visible) || self.has_streaming_consumer();
         if demand && !self.last_demand {
             self.last_open_failure = None;
         }
@@ -515,11 +550,10 @@ impl Engine {
             };
             let clean_target = self.parked_seg_target.take();
 
-            let fx_clean = self.fx_shared.clone();
             let fx_out = self.fx_shared.clone();
             let bg_shared = self.shared_bg_image.clone();
             let mask_handle = self.seg_mask_handle.clone();
-            let mut geom_fx = FxPipeline::new();
+            let seg_gate_clean = self.seg_gate.clone();
             let mut out_fx = FxPipeline::new();
             let mut cached_bg_seq = 0u64;
             let mut cached_bg: Option<Arc<BgImage>> = None;
@@ -529,10 +563,20 @@ impl Engine {
                 clean_target,
                 targets,
                 move |frame| {
-                    geom_fx.apply_geometry_in_place(frame, fx_clean.load());
+                    // Keep the segmentation tap strictly raw/unflipped so toggling Mirror or Flip
+                    // never resets RVM's recurrent state, and skip 3.68 MB copies when busy/still.
+                    if let Some(gate) = &seg_gate_clean {
+                        gate.evaluate_frame(
+                            &frame.data,
+                            frame.width as usize,
+                            frame.height as usize,
+                        );
+                    }
                 },
                 move |frame| {
                     let s = fx_out.load();
+                    out_fx.apply_geometry_in_place(frame, s);
+                    let flip_mask = (s.mirror, s.flip_vertical);
                     let apply_debug = s.apply_seg_to_output && s.seg_view != SegViewMode::Off;
                     let color_active = !apply_debug && !s.color.is_identity();
                     let color_needs_mask = color_active && !s.color.apply_to_bg;
@@ -565,6 +609,7 @@ impl Engine {
                                 mh,
                                 rect,
                                 s.seg_view,
+                                flip_mask,
                             );
                         } else {
                             match s.bg_mode {
@@ -580,6 +625,7 @@ impl Engine {
                                         rect,
                                         mask.seq,
                                         s.blur_strength_f32(),
+                                        flip_mask,
                                     );
                                     bg_refined = s.blur_strength > 0;
                                 }
@@ -594,6 +640,7 @@ impl Engine {
                                         rect,
                                         mask.seq,
                                         s.bg_color,
+                                        flip_mask,
                                     );
                                     bg_refined = true;
                                 }
@@ -615,6 +662,7 @@ impl Engine {
                                             mask.seq,
                                             img,
                                             s.bg_image_blur,
+                                            flip_mask,
                                         );
                                         bg_refined = true;
                                     }
@@ -643,6 +691,7 @@ impl Engine {
                                 mask.content_rect.as_tuple(),
                                 mask.seq,
                                 s.color,
+                                flip_mask,
                             );
                         }
                     }
@@ -704,6 +753,7 @@ impl Engine {
         if let Some(mut w) = self.seg_worker.take() {
             w.stop();
         }
+        self.seg_gate = None;
         self.seg_mask_handle = None;
         self.parked_seg_target = None;
         self.parked_targets = None;
@@ -720,7 +770,7 @@ impl Engine {
     }
 
     pub fn take_preview_frame(&mut self) -> Option<&Frame> {
-        if !self.preview_enabled {
+        if !self.preview_enabled || !self.window_visible {
             return None;
         }
         let rx = self.preview_rx.as_mut()?;
@@ -824,5 +874,21 @@ mod tests {
         assert_eq!(engine.custom_bg_entries().len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_window_visible_gates_preview_flag_without_clearing_toggle() {
+        let mut engine = Engine::new(None, FxSettings::default(), false);
+        engine.set_preview_enabled(true);
+        assert!(engine.preview_enabled());
+        assert!(engine.preview_flag.load(Ordering::Acquire));
+
+        engine.set_window_visible(false);
+        assert!(engine.preview_enabled(), "user toggle must stay preserved");
+        assert!(!engine.preview_flag.load(Ordering::Acquire));
+
+        engine.set_window_visible(true);
+        assert!(engine.preview_enabled());
+        assert!(engine.preview_flag.load(Ordering::Acquire));
     }
 }

@@ -10,22 +10,40 @@ use std::thread::{self, JoinHandle};
 
 use rb_core::{CameraInfo, Frame, PixelFormat, TripleProducer, VideoMode};
 
-/// Destination buffer plus optional active flag.
+/// Destination buffer plus optional active flag and post-publish wake callback.
 /// When `active` is `Some(flag)` and false, the capture thread skips copying frames into `tx`.
 pub struct OutputTarget {
     pub tx: TripleProducer<Frame>,
     pub active: Option<Arc<AtomicBool>>,
+    pub on_publish: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl OutputTarget {
     pub fn always(tx: TripleProducer<Frame>) -> Self {
-        Self { tx, active: None }
+        Self {
+            tx,
+            active: None,
+            on_publish: None,
+        }
     }
 
     pub fn gated(tx: TripleProducer<Frame>, active: Arc<AtomicBool>) -> Self {
         Self {
             tx,
             active: Some(active),
+            on_publish: None,
+        }
+    }
+
+    pub fn gated_with_notify(
+        tx: TripleProducer<Frame>,
+        active: Arc<AtomicBool>,
+        on_publish: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Self {
+            tx,
+            active: Some(active),
+            on_publish: Some(on_publish),
         }
     }
 
@@ -161,6 +179,9 @@ fn process_and_fan_out<F1, F2>(
         if tap.should_publish() {
             tap.tx.write_buf().copy_from(frame);
             tap.tx.publish();
+            if let Some(cb) = &tap.on_publish {
+                cb();
+            }
         }
     }
     on_output(frame);
@@ -168,6 +189,9 @@ fn process_and_fan_out<F1, F2>(
         if target.should_publish() {
             target.tx.write_buf().copy_from(frame);
             target.tx.publish();
+            if let Some(cb) = &target.on_publish {
+                cb();
+            }
         }
     }
 }

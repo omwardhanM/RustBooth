@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use rb_core::{PixelFormat, SinkState};
 use rb_fx::{BgImage, BgMode, ColorSettings, FxSettings, SegViewMode, SOLID_COLOR_PRESETS};
+use rb_segment::PerfMode;
 
 use crate::bg_loader::{
     downsample_cover_rgba, downsample_rgba, load_image_file, load_preset_image, BgPreset, THUMB_H,
@@ -125,6 +126,7 @@ impl RustBoothApp {
     ) -> Self {
         let prefs = theme::load_prefs();
         let mut engine = Engine::new(preferred_device, initial_fx, initial_seg_enabled);
+        engine.set_perf_mode(prefs.perf_mode);
         engine.restore_custom_bg_paths(&prefs.custom_bgs);
         if let Some(path) = initial_bg_image {
             let _ = engine.set_bg_image_file(&path);
@@ -209,6 +211,7 @@ impl RustBoothApp {
 
     fn show_window(&mut self, ctx: &egui::Context) {
         self.window_visible = true;
+        self.engine.set_window_visible(true);
         if self.hide_supported {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         }
@@ -221,6 +224,7 @@ impl RustBoothApp {
             return;
         }
         self.window_visible = false;
+        self.engine.set_window_visible(false);
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 
@@ -1466,6 +1470,36 @@ impl RustBoothApp {
             if prefs_changed {
                 self.save_prefs();
             }
+        });
+
+        ui.add_space(12.0);
+
+        surface_card(ui, p, |ui| {
+            card_heading(ui, p, "Performance");
+            ui.add_space(4.0);
+            helper_text(
+                ui,
+                p,
+                "Tune smart cutout resolution and refresh rate. Motion wakes segmentation immediately so moving stays responsive.",
+            );
+            ui.add_space(10.0);
+            if segmented_tabs(ui, p, &mut self.prefs.perf_mode, PerfMode::ALL) {
+                self.engine.set_perf_mode(self.prefs.perf_mode);
+                self.save_prefs();
+            }
+            ui.add_space(6.0);
+            let desc = match self.prefs.perf_mode {
+                PerfMode::Performance => {
+                    "Lowest CPU and battery usage (384×256, up to 10 Hz active / 3 Hz still)."
+                }
+                PerfMode::Balanced => {
+                    "Recommended balance of crisp edges and low CPU (512×256, up to 12 Hz active / 4 Hz still)."
+                }
+                PerfMode::Quality => {
+                    "Finest cutout detail for hair and complex lighting (384×224, up to 15 Hz active / 6 Hz still)."
+                }
+            };
+            helper_text(ui, p, desc);
         });
 
         ui.add_space(12.0);

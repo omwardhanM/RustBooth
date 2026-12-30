@@ -4,9 +4,6 @@ use std::sync::Arc;
 use tract_onnx::prelude::*;
 use tract_onnx::tract_core::floats::FloatPrecisionTranslator;
 
-pub const RVM_INPUT_W: usize = 512;
-pub const RVM_INPUT_H: usize = 288;
-const RVM_DOWNSAMPLE_RATIO: f32 = 0.5;
 const RVM_FP16_ONNX: &[u8] = include_bytes!("../models/rvm_mobilenetv3_fp16.onnx");
 
 /// Embedded pure-Rust RobustVideoMatting (MobileNetV3 FP16) runner backed by `tract-onnx`.
@@ -27,14 +24,14 @@ struct RvmStates {
 }
 
 impl RvmStates {
-    fn new() -> Result<Self, String> {
-        let dh = (RVM_INPUT_H as f32 * RVM_DOWNSAMPLE_RATIO).round() as usize;
-        let dw = (RVM_INPUT_W as f32 * RVM_DOWNSAMPLE_RATIO).round() as usize;
+    fn new(input_w: usize, input_h: usize, ds_ratio: f32) -> Result<Self, String> {
+        let dh = (input_h as f32 * ds_ratio).round() as usize;
+        let dw = (input_w as f32 * ds_ratio).round() as usize;
         let shapes = [
-            [1, 16, dh / 2, dw / 2],
-            [1, 20, dh / 4, dw / 4],
-            [1, 40, dh / 8, dw / 8],
-            [1, 64, dh / 16, dw / 16],
+            [1, 16, (dh / 2).max(1), (dw / 2).max(1)],
+            [1, 20, (dh / 4).max(1), (dw / 4).max(1)],
+            [1, 40, (dh / 8).max(1), (dw / 8).max(1)],
+            [1, 64, (dh / 16).max(1), (dw / 16).max(1)],
         ];
         let r = [
             zero_f32(&shapes[0])?,
@@ -44,7 +41,7 @@ impl RvmStates {
         ];
         Ok(Self {
             r,
-            ds_tensor: tensor1(&[RVM_DOWNSAMPLE_RATIO]),
+            ds_tensor: tensor1(&[ds_ratio]),
             init_shapes: shapes,
         })
     }
@@ -62,14 +59,18 @@ fn zero_f32(shape: &[usize]) -> Result<Tensor, String> {
 }
 
 impl RvmRunner {
-    pub fn load_embedded() -> Result<Self, String> {
+    pub fn load_embedded_with(
+        input_w: usize,
+        input_h: usize,
+        ds_ratio: f32,
+    ) -> Result<Self, String> {
         let mut model = tract_onnx::onnx()
             .model_for_read(&mut Cursor::new(RVM_FP16_ONNX))
             .map_err(|e| format!("embedded RVM load failed: {e:#}"))?;
 
-        let states = RvmStates::new()?;
+        let states = RvmStates::new(input_w, input_h, ds_ratio)?;
         let facts: Vec<InferenceFact> = vec![
-            f16::fact([1, 3, RVM_INPUT_H, RVM_INPUT_W]).into(),
+            f16::fact([1, 3, input_h, input_w]).into(),
             f16::fact(states.init_shapes[0]).into(),
             f16::fact(states.init_shapes[1]).into(),
             f16::fact(states.init_shapes[2]).into(),
@@ -111,7 +112,7 @@ impl RvmRunner {
         let plan = opt
             .into_runnable()
             .map_err(|e| format!("plan build failed: {e:#}"))?;
-        let input_tensor = zero_f32(&[1, 3, RVM_INPUT_H, RVM_INPUT_W])?;
+        let input_tensor = zero_f32(&[1, 3, input_h, input_w])?;
 
         Ok(Self {
             plan,

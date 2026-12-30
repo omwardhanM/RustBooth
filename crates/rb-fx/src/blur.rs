@@ -690,12 +690,32 @@ mod tests {
         let mut refiner = MaskRefiner::new();
         let mut blur = BackgroundBlur::new();
         // Warmup allocates buffers once.
-        let lut = refiner.refine(&rgba, w, h, &mask, 512, 288, (0, 0, 512, 288), 1);
+        let lut = refiner.refine(
+            &rgba,
+            w,
+            h,
+            &mask,
+            512,
+            288,
+            (0, 0, 512, 288),
+            1,
+            (false, false),
+        );
         blur.apply_in_place(&mut rgba, w, h, lut, 0.6);
 
         let t0 = std::time::Instant::now();
         for _ in 0..10 {
-            let lut = refiner.refine(&rgba, w, h, &mask, 512, 288, (0, 0, 512, 288), 1);
+            let lut = refiner.refine(
+                &rgba,
+                w,
+                h,
+                &mask,
+                512,
+                288,
+                (0, 0, 512, 288),
+                1,
+                (false, false),
+            );
             blur.apply_in_place(&mut rgba, w, h, lut, 0.6);
         }
         let ms = t0.elapsed().as_secs_f32() * 100.0;

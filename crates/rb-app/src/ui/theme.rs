@@ -4,6 +4,7 @@ use std::sync::Arc;
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, Visuals,
 };
+use rb_segment::PerfMode;
 
 const BOLD_FAMILY: &str = "bold";
 
@@ -403,6 +404,7 @@ fn resolve_config_path_from(
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiPrefs {
     pub theme: ThemeMode,
+    pub perf_mode: PerfMode,
     pub system_tray: bool,
     pub keep_running_on_close: bool,
     pub rounded_corners: bool,
@@ -414,6 +416,7 @@ impl Default for UiPrefs {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Paper,
+            perf_mode: PerfMode::Balanced,
             system_tray: true,
             keep_running_on_close: true,
             rounded_corners: true,
@@ -449,6 +452,8 @@ fn parse_prefs_config(content: &str) -> UiPrefs {
                 "obsidian" | "dark" => ThemeMode::Obsidian,
                 _ => ThemeMode::Paper,
             };
+        } else if let Some(val) = line.strip_prefix("perf_mode=") {
+            prefs.perf_mode = PerfMode::from_config_str(val);
         } else if let Some(val) = line.strip_prefix("system_tray=") {
             prefs.system_tray = parse_bool(val, prefs.system_tray);
         } else if let Some(val) = line.strip_prefix("keep_running_on_close=") {
@@ -482,8 +487,9 @@ fn format_prefs_config(prefs: &UiPrefs) -> String {
         1.0
     };
     let mut out = format!(
-        "theme={}\nsystem_tray={}\nkeep_running_on_close={}\nrounded_corners={}\nui_scale={scale:.2}\n",
+        "theme={}\nperf_mode={}\nsystem_tray={}\nkeep_running_on_close={}\nrounded_corners={}\nui_scale={scale:.2}\n",
         prefs.theme.as_str(),
+        prefs.perf_mode.as_str(),
         prefs.system_tray,
         prefs.keep_running_on_close,
         prefs.rounded_corners,
@@ -536,6 +542,7 @@ mod tests {
     fn prefs_config_round_trips() {
         let custom = UiPrefs {
             theme: ThemeMode::Obsidian,
+            perf_mode: PerfMode::Performance,
             system_tray: false,
             keep_running_on_close: false,
             rounded_corners: false,
